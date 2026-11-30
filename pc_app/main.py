@@ -50,6 +50,15 @@ MODE_LABELS = {
     "video": "arquivo local",
 }
 
+PIPELINE_LABELS = {
+    0: "0 - Livre (Painel)",
+    1: "1 - Visao Noturna",
+    2: "2 - Leitura de Etiqueta",
+    3: "3 - Realce de Conteudo",
+    4: "4 - Segmentacao (Watershed)",
+    5: "5 - Remocao de Ruido",
+}
+
 
 def configure_logging():
     level = getattr(logging, LOG_LEVEL, logging.INFO)
@@ -193,6 +202,18 @@ def main():
                     flash_enabled = not flash_enabled
                     robot.set_flash(FLASH_ON_VALUE if flash_enabled else FLASH_OFF_VALUE)
                     logger.info("flash: %s", "on" if flash_enabled else "off")
+                elif event.key in (pygame.K_0, pygame.K_KP0):
+                    image_processing.set_modo(0)
+                elif event.key in (pygame.K_1, pygame.K_KP1):
+                    image_processing.set_modo(1)
+                elif event.key in (pygame.K_2, pygame.K_KP2):
+                    image_processing.set_modo(2)
+                elif event.key in (pygame.K_3, pygame.K_KP3):
+                    image_processing.set_modo(3)
+                elif event.key in (pygame.K_4, pygame.K_KP4):
+                    image_processing.set_modo(4)
+                elif event.key in (pygame.K_5, pygame.K_KP5):
+                    image_processing.set_modo(5)
 
             painel.atualizar()
             image_processing.set_config_pdi(painel.config)
@@ -286,17 +307,29 @@ def main():
             else:
                 draw_text(screen, "modo de mídia: sem controle", 20, 544, tiny_font)
             draw_text(screen, "F: ABRIR PAINEL DE PDI", 20, 632, tiny_font)
-            draw_text(screen, "esc: sair", 20, 654, tiny_font)
+            draw_text(screen, "0-5: trocar pipeline", 20, 654, tiny_font)
+            draw_text(screen, "esc: sair", 20, 676, tiny_font)
 
             if processing_error:
-                draw_text(screen, "erro no pipeline", 20, 684, small_font, color=(255, 120, 120))
-                draw_text(screen, processing_error[:32], 20, 710, tiny_font, color=(255, 120, 120))
+                draw_text(screen, "erro no pipeline", 20, 706, small_font, color=(255, 120, 120))
+                draw_text(screen, processing_error[:32], 20, 732, tiny_font, color=(255, 120, 120))
 
             if processed_frame is not None:
                 surface = CameraViewer.frame_to_surface(processed_frame, target_size=(960, 720))
                 if surface is not None:
                     screen.blit(surface, (300, 40))
-                    draw_text(screen, "saída de pc_app/image_processing.py", 310, 766, tiny_font)
+                    label_atual = PIPELINE_LABELS.get(
+                        image_processing.modo_atual,
+                        f"modo {image_processing.modo_atual}",
+                    )
+                    draw_text(
+                        screen,
+                        f"pipeline ativo: {label_atual}",
+                        310,
+                        766,
+                        small_font,
+                        color=(120, 255, 160),
+                    )
             elif processing_error:
                 draw_text(screen, "pipeline de pdi indisponível", 500, 360, font, color=(255, 120, 120))
             else:

@@ -3,9 +3,23 @@ from datetime import datetime
 from pathlib import Path
 import cv2
 import numpy as np
-from pipelines import etiqueta, visao_noturna
+from pipelines import (
+    etiqueta,
+    realce_conteudo,
+    ruido,
+    segmentacao,
+    visao_noturna,
+)
 
-MODO_NAVEGACAO, MODO_VISAO_NOTURNA, MODO_ETIQUETA = range(3)
+(
+    MODO_NAVEGACAO_LIVRE,
+    MODO_VISAO_NOTURNA,
+    MODO_ETIQUETA,
+    MODO_CONTEUDO,
+    MODO_SEGMENTACAO,
+    MODO_RUIDO,
+) = range(6)
+
 CONFIG_PADRAO = {
     'filtro': 'Nenhum', 'tamanho_filtro': 5, 'repeticoes_filtro': 1,
     'brilho': 0, 'contraste': 1.0, 'gamma': 1.0,
@@ -19,10 +33,12 @@ CONFIG_PADRAO = {
     'morfologia': 'Nenhuma', 'kernel_morfologia': 3,
     'fft_raio': 4, 'fft_exclusao': 15,
 }
+
 config_pdi = CONFIG_PADRAO.copy()
-modo_atual = MODO_NAVEGACAO
 ultimo_frame = None
 ultimo_limiar_otsu = None
+modo_atual = MODO_NAVEGACAO_LIVRE
+_ultimo_modo = MODO_NAVEGACAO_LIVRE
 
 
 def set_modo(mode):
@@ -230,21 +246,33 @@ def aplicar_ajustes_pdi(frame, config=None, metadados=None):
 
 
 def process_frame(frame_bgr):
-    global ultimo_frame, ultimo_limiar_otsu
+    global ultimo_frame, ultimo_limiar_otsu, _ultimo_modo
     if frame_bgr is None:
         return None
     ultimo_frame = frame_bgr.copy()
-    if modo_atual == MODO_NAVEGACAO:
+
+    # Limpa o acumulador temporal ao trocar de modo
+    if modo_atual != _ultimo_modo:
+        ruido.resetar_estado()
+        _ultimo_modo = modo_atual
+
+    if modo_atual == MODO_NAVEGACAO_LIVRE:
         meta = {}
         imagem = aplicar_ajustes_pdi(frame_bgr, metadados=meta)
         ultimo_limiar_otsu = meta.get('limiar_otsu')
         if imagem.ndim == 2:
             imagem = cv2.cvtColor(imagem, cv2.COLOR_GRAY2BGR)
-        cv2.putText(imagem, 'MODO: 0 - NAVEGACAO', (5, 20),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
         return imagem
+
     if modo_atual == MODO_VISAO_NOTURNA:
         return visao_noturna.processar(frame_bgr)
     if modo_atual == MODO_ETIQUETA:
         return etiqueta.processar(frame_bgr)
+    if modo_atual == MODO_CONTEUDO:
+        return realce_conteudo.processar(frame_bgr)
+    if modo_atual == MODO_SEGMENTACAO:
+        return segmentacao.processar(frame_bgr)
+    if modo_atual == MODO_RUIDO:
+        return ruido.processar(frame_bgr)
+
     return frame_bgr.copy()
