@@ -2,15 +2,17 @@
 from copy import deepcopy
 import cv2
 import numpy as np
-from pipelines import armando, jessica, michelly
+from pipelines import armando, jessica, michelly, etiqueta
 
-NOMES = {0: 'Original', 1: 'Desafio 1', 2: 'Desafio 2'}
+NOMES = {0: 'Original', 1: 'Desafio 1', 2: 'Desafio 2', 3: 'Desafio 0'}
 RUIDOS_PADRAO = {
     'gaussiana': False, 'kernel_gaussiana': 5, 'vezes_gaussiana': 1,
     'mediana': False, 'kernel_mediana': 5, 'vezes_mediana': 1,
     'frequencias': False, 'raio': 4, 'exclusao': 15,
 }
 DESAFIOS_PADRAO = {
+    3: {'clip_limit': 1.4, 'grade': 2, 'nitidez': 0.6, 'sigma': 1.0,
+        'lupa': False, 'roi': (0.35, 0.35, 0.65, 0.65)},
     1: {'noturna': False, 'brilho': 0, 'contraste': 1.0, 'gamma': 1.0, 'zoom': 1.0},
     2: {'metodo': 'Original', 'janela': 15, 'constante': 4,
         'roi': (0.25, 0.25, 0.75, 0.75)},
@@ -81,6 +83,12 @@ def process_frame(frame_bgr):
         return frame_bgr.copy()
     result = aplicar_ruidos(frame_bgr)
     config = desafios[modo_atual]
+    if modo_atual == 3:
+        parameters = dict(config, grade=(int(config['grade']), int(config['grade'])))
+        result = etiqueta.processar(result, parameters)
+        if config['lupa']:
+            result = recortar_roi(result, config['roi'])
+        return result
     if modo_atual == 1:
         result = michelly.ajuste_linear(result, config['contraste'], config['brilho'])
         result = michelly.gamma_lut(result, config['gamma'])

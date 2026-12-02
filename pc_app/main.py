@@ -52,7 +52,7 @@ MODE_LABELS = {
 }
 
 
-PROFILE_KEYS = {pygame.K_0: 0, pygame.K_1: 1, pygame.K_2: 2}
+PROFILE_KEYS = {pygame.K_o: 0, pygame.K_0: 3, pygame.K_1: 1, pygame.K_2: 2}
 
 
 def console_title():
@@ -295,6 +295,7 @@ def main():
                 else:
                     draw_text(screen, "Sem imagem valida", x+20, 270, small_font, (255,180,100))
 
+            panel.draw_lupa(screen)
             status_lines = [
                 f"Fonte: {source_description[:88]}",
                 f"Stream: {'OK' if source_status['opened'] else 'SEM IMAGEM'} | "
@@ -304,7 +305,7 @@ def main():
                 f"UDP: {robot_status['packets_sent']} pacotes | Erros: {robot_status['send_errors']} | "
                 f"Fail-safe: {'ativo' if robot_status['failsafe_active'] else 'normal'}",
                 "WASD / setas: dirigir | ESPACO: parar | +/-: velocidade | L: flash",
-                "0: original | 1/2: desafio | F9: salvar | ESC: sair",
+                "O: original | 0/1/2: desafio | F9: salvar | ESC: sair",
                 "Ao arrastar um ajuste ou perder foco, o console comanda parada.",
                 "Restaurar desafio preserva ruidos. Use Restaurar ruidos para limpa-los.",
             ]

@@ -1,3 +1,35 @@
+# Desafio 0 — etiqueta e código de barras
+
+A nova aba **Desafio 0** utiliza o pipeline de etiqueta da branch `michelly`:
+cinza → CLAHE → unsharp mask (realce de nitidez). Parâmetros iniciais:
+clipLimit 1,4; grade 2×2; nitidez 0,6; sigma 1. São os mesmos da branch de origem.
+O botão Sal e pimenta aplica mediana 5×5 uma vez antes desse realce e desliga
+os outros filtros globais; os ajustes podem ser refinados em Ruídos.
+
+Todos os controles podem ser alterados clicando ou arrastando nas barras.
+A roda do mouse sobre uma barra aumenta/diminui um passo, facilitando o ajuste
+fino em todas as abas. No Desafio 0, arraste na imagem original para selecionar
+a região da lupa; o painel processado mostra o recorte ampliado. O botão Lupa
+por mouse alterna entre recorte e quadro completo. Restaurar desafio 0 repõe
+os parâmetros de etiqueta e desliga a lupa; preserva os ruídos globais.
+
+Atalhos atuais: **0** Desafio 0, **1** Desafio 1, **2** Desafio 2,
+**O (letra)** Original e **F9** salvar. O índice interno 0 continua reservado
+para bypass; Desafio 0 usa índice interno 3 nos registros JSON. Nenhum OCR
+foi adicionado. A nitidez excessiva pode realçar ruído ou criar halos nas barras.
+A seleção de lupa com mouse segue a interação da branch Michelly; os parâmetros
+que naquela branch tinham atalhos F1–F8 estão agora também expostos como barras.
+
+O Desafio 1 preserva a visão noturna com gama LUT 0,5, brilho 0 e contraste 1.
+A janela ROI/contagem do Desafio 2 permanece separada da lupa de etiqueta.
+Validação: 27 testes passaram, inclusive equivalência pixel a pixel com o
+pipeline original da Michelly, mediana antes do realce e restauração da lupa.
+O console foi exercitado com vídeo, arraste de controle e seleção de lupa.
+
+---
+
+## Histórico anterior
+
 # Menu atual: Desafio 1, Desafio 2 e Ruídos
 
 O botão **Visão noturna** inicia com **gama 0,5 (LUT), brilho 0 e contraste 1**.

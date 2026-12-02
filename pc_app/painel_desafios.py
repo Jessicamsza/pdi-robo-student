@@ -16,7 +16,7 @@ class PainelDesafios:
         self.roi_start = None
         self.original_rect = pygame.Rect(360, 122, 440, 330)
         self.message = 'Selecione um desafio; ajuste com o mouse.'
-        self.tab = 'desafio1'
+        self.tab = 'desafio0'
 
     def text(self, screen, text, x, y, color=(230,235,242)):
         screen.blit(self.font.render(text, True, color), (x,y))
@@ -42,16 +42,16 @@ class PainelDesafios:
     def select_mode(self, mode):
         pdi.set_modo(mode)
         if mode:
-            self.tab = 'desafio1' if mode == 1 else 'desafio2'
+            self.tab = {3: 'desafio0', 1: 'desafio1', 2: 'desafio2'}[mode]
         self.dragging = None
 
     def draw(self,screen):
         self.actions=[];self.sliders=[]
         pygame.draw.rect(screen,(25,33,44),(0,0,345,800))
         self.text(screen,'CONTROLES DA IMAGEM',14,14)
-        for i,(key,label) in enumerate([('desafio1','Desafio 1'),('desafio2','Desafio 2'),('ruidos','Ruidos')]):
-            self.button(screen,label,(12+i*109,44,103,32),('tab',key),self.tab==key)
-        self.button(screen,'Original [0]',(12,88,155,30),('mode',0),pdi.modo_atual==0)
+        for i,(key,label) in enumerate([('desafio0','Desafio 0'),('desafio1','Desafio 1'),('desafio2','Desafio 2'),('ruidos','Ruidos')]):
+            self.button(screen,label,(10+i*83,44,79,32),('tab',key),self.tab==key)
+        self.button(screen,'Original [O]',(12,88,155,30),('mode',0),pdi.modo_atual==0)
         self.button(screen,'Aplicar desafio',(177,88,155,30),('apply',None),pdi.modo_atual!=0)
         self.text(screen,'Ativo: '+pdi.NOMES[pdi.modo_atual],14,130)
         active=[label for key,label in [('gaussiana','Gauss'),('mediana','Mediana'),('frequencias','FFT')] if pdi.ruidos[key]]
@@ -69,9 +69,23 @@ class PainelDesafios:
                 self.slider(screen,pdi.ruidos,key,label,low,high,step,286+i*51)
             self.text(screen,'Aplicados antes da iluminacao/segmentacao.',14,615)
             self.button(screen,'Restaurar ruidos',(12,660,320,32),('reset_noise',None))
+        elif self.tab=='desafio0':
+            c=pdi.desafios[3]
+            self.text(screen,'ETIQUETA / CODIGO DE BARRAS',14,210)
+            self.button(screen,'Sal e pimenta',(12,240,155,32),('salt',3))
+            self.button(screen,'Lupa por mouse',(177,240,155,32),('lupa',None),c['lupa'])
+            rows=[('clip_limit','Contraste local (CLAHE)',.1,8,.1),
+                  ('grade','Grade CLAHE (lado)',1,16,1),
+                  ('nitidez','Intensidade da nitidez',0,3,.1),
+                  ('sigma','Sigma da nitidez',.1,5,.1)]
+            for i,(key,label,low,high,step) in enumerate(rows):
+                self.slider(screen,c,key,label,low,high,step,300+i*62)
+            self.text(screen,'Arraste na imagem original para ampliar.',14,568)
+            self.text(screen,'Roda do mouse: ajuste fino sobre a barra.',14,594)
+            self.button(screen,'Restaurar desafio 0',(12,660,320,32),('reset',3))
         elif self.tab=='desafio1':
             c=pdi.desafios[1]
-            self.text(screen,'CODIGO DE BARRAS / BAIXA LUZ',14,210)
+            self.text(screen,'BAIXA LUZ / VISAO NOTURNA',14,210)
             self.button(screen,'Visao noturna',(12,240,155,32),('night',None),c['noturna'])
             self.button(screen,'Sal e pimenta',(177,240,155,32),('salt',None))
             rows=[('brilho','Brilho',-100,100,1),('contraste','Contraste',.5,2.5,.05),
@@ -79,7 +93,7 @@ class PainelDesafios:
             for i,(key,label,low,high,step) in enumerate(rows):
                 self.slider(screen,c,key,label,low,high,step,300+i*62)
             self.text(screen,'Sal e pimenta: mediana 5, uma aplicacao.',14,571)
-            self.text(screen,'Ajuste iluminacao sem apagar as barras.',14,597)
+            self.text(screen,'Ajuste a luz preservando os detalhes.',14,597)
             self.button(screen,'Restaurar desafio 1',(12,660,320,32),('reset',1))
         else:
             c=pdi.desafios[2]
@@ -108,22 +122,37 @@ class PainelDesafios:
     def handle_event(self,event):
         if event.type==pygame.WINDOWFOCUSLOST:
             self.dragging=None;self.roi_start=None
+        if event.type==pygame.MOUSEWHEEL:
+            for rect,config,key,low,high,step in self.sliders:
+                if rect.collidepoint(pygame.mouse.get_pos()):
+                    config[key]=round(max(low,min(high,config[key]+event.y*step)),3)
+                    return 'adjust'
         if event.type==pygame.MOUSEBUTTONUP and event.button==1:
+            if self.roi_start is not None:
+                a,b=self.roi_start;c,d=self.point(event.pos)
+                if abs(c-a)*self.original_rect.width>=4 and abs(d-b)*self.original_rect.height>=4:
+                    pdi.desafios[3].update(roi=(min(a,c),min(b,d),max(a,c),max(b,d)),lupa=True)
+                self.roi_start=None
             self.dragging=None
         if event.type==pygame.MOUSEBUTTONDOWN and event.button==1:
+            if pdi.modo_atual==3 and self.original_rect.collidepoint(event.pos):
+                self.roi_start=self.point(event.pos)
+                return 'roi'
             for rect,(kind,value) in self.actions:
                 if rect.collidepoint(event.pos):
                     if kind=='noise':pdi.ruidos[value]=not pdi.ruidos[value]
                     elif kind=='tab':
                         self.tab=value
-                        if value!='ruidos':self.select_mode(1 if value=='desafio1' else 2)
+                        if value!='ruidos':self.select_mode({'desafio0':3,'desafio1':1,'desafio2':2}[value])
                     elif kind=='mode':self.select_mode(value)
                     elif kind=='apply':
-                        self.select_mode(2 if self.tab=='desafio2' else (pdi.modo_atual or 1))
+                        self.select_mode({'desafio0':3,'desafio1':1,'desafio2':2}.get(self.tab,pdi.modo_atual or 1))
                     elif kind=='night':
                         self.select_mode(1);pdi.alternar_noturna()
+                    elif kind=='lupa':
+                        self.select_mode(3);pdi.desafios[3]['lupa']=not pdi.desafios[3]['lupa']
                     elif kind=='salt':
-                        self.select_mode(1)
+                        self.select_mode(value or 1)
                         pdi.ruidos.update(mediana=True,kernel_mediana=5,vezes_mediana=1,gaussiana=False,frequencias=False)
                         self.message='Mediana 5 aplicada antes do realce.'
                     elif kind=='reset':
@@ -143,6 +172,17 @@ class PainelDesafios:
             config[key]=round(max(low,min(high,low+round(proportion*(high-low)/step)*step)),3)
             return 'adjust'
         return None
+
+    def draw_lupa(self,screen):
+        if pdi.modo_atual!=3 or not (pdi.desafios[3]['lupa'] or self.roi_start):
+            return
+        a,b,c,d=pdi.desafios[3]['roi']
+        if self.roi_start is not None:
+            a,b=self.roi_start;c,d=self.point(pygame.mouse.get_pos())
+        r=self.original_rect
+        pygame.draw.rect(screen,(255,215,80),pygame.Rect(
+            r.x+min(a,c)*r.width,r.y+min(b,d)*r.height,
+            abs(c-a)*r.width,abs(d-b)*r.height),2)
 
     def save(self,original,processed,mode):
         if original is None or processed is None:
