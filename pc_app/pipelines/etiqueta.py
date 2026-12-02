@@ -1,22 +1,55 @@
 import cv2
 
+
+PARAMETROS_ETIQUETA = {
+    "clip_limit": 1.4,
+    "grade": (2,2),
+    "nitidez": 0.6,
+    "sigma": 1.0
+}
+
+
 def processar(frame):
-    """
-    Módulo: Desafio 02 - leitura de etiqueta.
+    """Realça contraste e nitidez para leitura de etiquetas."""
 
-    Objetivo: Melhorar a imagem para que uma pessoa leia as  informações:produto, lote, fabricação, validade e peso.
+    p = PARAMETROS_ETIQUETA
 
-    Técnica: Conversão para escala de cinza + CLAHE
+    # 1. Converter para escala de cinza
+    cinza = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-    Parâmetros: clipLimit=3.0 (força do contraste), tileGridSize=(8,8) (tamanho dos blocos de análise)
-    """
+    # 2. Melhorar o contraste local
+    clahe = cv2.createCLAHE(
+        clipLimit=p["clip_limit"],
+        tileGridSize=p["grade"]
+    )
 
-    frame_cinza = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
-    frame_clahe = clahe.apply(frame_cinza)
+    realcada = clahe.apply(cinza)
 
-    frame_saida = cv2.cvtColor(frame_clahe, cv2.COLOR_GRAY2BGR)
-    
-    cv2.putText(frame_saida, "MODO: 2 - LEITURA DE ETIQUETA", (5, 10), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 2)
-    
-    return frame_saida
+    # 3. Criar uma versão suavizada
+    suavizada = cv2.GaussianBlur(
+        realcada,
+        (0, 0),
+        sigmaX=p["sigma"]
+    )
+
+    # 4. Reforçar os detalhes e contornos
+    nitida = cv2.addWeighted(
+        realcada, 1 + p["nitidez"],
+        suavizada, -p["nitidez"],
+        0
+    )
+
+    # 5. Retornar no formato BGR
+    return cv2.cvtColor(nitida, cv2.COLOR_GRAY2BGR)
+
+def ajustar(parametro, delta):
+    """Limites mantem CLAHE e GaussianBlur validos durante os ajustes."""
+    if parametro == "grade":
+        lado = max(1, min(16, PARAMETROS_ETIQUETA["grade"][0] + int(delta)))
+        PARAMETROS_ETIQUETA["grade"] = (lado, lado)
+    else:
+        limites = {"clip_limit": (0.1, 8.0), "nitidez": (0.0, 3.0), "sigma": (0.1, 5.0)}
+        minimo, maximo = limites[parametro]
+        PARAMETROS_ETIQUETA[parametro] = max(
+            minimo, min(maximo, round(PARAMETROS_ETIQUETA[parametro] + delta, 1))
+        )

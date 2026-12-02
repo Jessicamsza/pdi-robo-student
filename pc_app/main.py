@@ -1,11 +1,16 @@
 import logging
 import time
 
+from collections import defaultdict, deque # deque - armz os ultimos quadros
+from math import ceil
+from statistics import median
+
 import pygame
 
 import image_processing
 
 from camera_viewer import CameraViewer
+from etiqueta_inspection import EtiquetaInspection
 from config import (
     APP_VERSION,
     CONTROL_ANGULAR_SIGN,
@@ -161,6 +166,10 @@ def main():
     processing_ms = 0.0
     last_processing_log = 0.0
 
+    inspection = EtiquetaInspection()
+    chave = None
+    historico_tempos = defaultdict(lambda: deque(maxlen=100))
+
     robot.set_speed(speed)
     robot.set_flash(FLASH_OFF_VALUE)
     robot.stop()
@@ -173,19 +182,72 @@ def main():
                 if event.type == pygame.QUIT:
                     running = False
                     continue
+                if image_processing.modo_atual == 5 and inspection.handle_event(event):
+                    continue
                 if event.type != pygame.KEYDOWN:
                     continue
 
                 if event.key == pygame.K_ESCAPE:
                     running = False
 
+                elif event.key == pygame.K_p and RUN_MODE == "video":
+                     source.toggle_pause()
+
                 # --- Atalhos para troca de modos de processamento de imagem ---
-                elif event.key == pygame.K_0 or event.key == pygame.K_KP0:
-                    image_processing.set_modo(0)
                 elif event.key == pygame.K_1 or event.key == pygame.K_KP1:
                     image_processing.set_modo(1)
+
+                    # Modo 1: ajuste de alpha
+                elif image_processing.modo_atual == 1 and event.key == pygame.K_LEFTBRACKET:
+                    image_processing.ajustar_alpha(-0.1)
+
+                elif image_processing.modo_atual == 1 and event.key == pygame.K_RIGHTBRACKET:
+                    image_processing.ajustar_alpha(0.1)
+
+                # Modo 1: ajuste de beta
+                elif image_processing.modo_atual == 1 and event.key == pygame.K_COMMA:
+                    image_processing.ajustar_beta(-5)
+
+                elif image_processing.modo_atual == 1 and event.key == pygame.K_PERIOD:
+                    image_processing.ajustar_beta(5)
+                    
                 elif event.key == pygame.K_2 or event.key == pygame.K_KP2:
                     image_processing.set_modo(2)
+                # Diminuir gamma
+                elif image_processing.modo_atual == 2 and event.key in (pygame.K_LEFTBRACKET, pygame.K_COMMA ):
+                    image_processing.ajustar_gamma(-0.1)
+                # Aumentar gamma
+                elif image_processing.modo_atual == 2 and event.key in (pygame.K_RIGHTBRACKET, pygame.K_PERIOD):
+                    image_processing.ajustar_gamma(0.1)
+                elif event.key in (pygame.K_3, pygame.K_KP3):
+                    image_processing.set_modo(3)
+
+                # Diminuir clipLimit do CLAHE
+                elif image_processing.modo_atual == 3 and event.key in (pygame.K_LEFTBRACKET, pygame.K_COMMA ):
+                    image_processing.ajustar_clahe(-0.5)
+
+                # Aumentar clipLimit do CLAHE
+                elif image_processing.modo_atual == 3 and event.key in (pygame.K_RIGHTBRACKET, pygame.K_PERIOD):
+                    image_processing.ajustar_clahe(0.5)
+
+                elif event.key in (pygame.K_4, pygame.K_KP4):
+                    image_processing.set_modo(4)
+
+                elif event.key in (pygame.K_5, pygame.K_KP5):
+                    image_processing.set_modo(5)
+                # Modo 4: ajustar gama
+                elif image_processing.modo_atual == 4 and event.key == pygame.K_LEFTBRACKET:
+                    image_processing.ajustar_gamma(-0.1)
+
+                elif image_processing.modo_atual == 4 and event.key == pygame.K_RIGHTBRACKET:
+                    image_processing.ajustar_gamma(0.1)
+
+                # Modo 4: ajustar clipLimit
+                elif image_processing.modo_atual == 4 and event.key == pygame.K_COMMA:
+                    image_processing.ajustar_clahe(-0.5)
+
+                elif image_processing.modo_atual == 4 and event.key == pygame.K_PERIOD:
+                    image_processing.ajustar_clahe(0.5)
 
 
                 elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
@@ -196,6 +258,8 @@ def main():
                     speed = max(MIN_SPEED, speed - SPEED_STEP)
                     robot.set_speed(speed)
                     logger.info("velocidade manual: %s", speed)
+                elif event.key == pygame.K_p and RUN_MODE == "video":
+                    source.toggle_pause()
                 elif event.key == pygame.K_l and control_enabled:
                     flash_enabled = not flash_enabled
                     robot.set_flash(FLASH_ON_VALUE if flash_enabled else FLASH_OFF_VALUE)
@@ -208,6 +272,7 @@ def main():
             if input_frame is not None:
                 started_at = time.perf_counter()
                 try:
+                    chave = image_processing.get_config_key(input_frame)
                     processed_frame = process_frame(input_frame)
                     if processed_frame is None:
                         raise ValueError("process_frame retornou none")
@@ -218,13 +283,40 @@ def main():
                         logger.exception("falha no pipeline de processamento")
                         last_processing_log = now
                 finally:
+
                     processing_ms = (time.perf_counter() - started_at) * 1000.0
 
+                    if processed_frame is not None:
+                        historico_tempos[chave].append(processing_ms)
+
+
             keys = pygame.key.get_pressed()
+
+            filtro_nome, filtro_params = image_processing.get_modo_info()
+
+            # Sem frame valido, nao mostramos amostras de uma configuracao anterior.
+            historico_atual = historico_tempos[chave] if processed_frame is not None else []
+
+            qtd_amostras = len(historico_atual)
+
+            # Mediana
+            mediana_txt = (f"{median(historico_atual):.2f} ms" if qtd_amostras else "--")
+
+            # Percentil 95
+            if qtd_amostras >= 20:
+                tempos_ordenados = sorted(historico_atual)
+
+                idx_p95 = ceil(0.95 * qtd_amostras) - 1
+
+                p95_txt = f"{tempos_ordenados[idx_p95]:.2f} ms"
+            else:
+                p95_txt = "coletando..."
+
+
             command = get_manual_command(keys) if control_enabled else "stop"
 
             # quando existe robô, ausência de referência visual sempre força parada.
-            if keys[pygame.K_SPACE] or processed_frame is None:
+            if keys[pygame.K_SPACE] or processed_frame is None or not running:
                 command = "stop"
 
             send_robot_command(robot, command)
@@ -233,73 +325,96 @@ def main():
             source_status = source.get_status()
 
             screen.fill((18, 18, 18))
+            COR_TEXTO = (235, 235, 235)
+            COR_PDI = (120, 255, 120)
+            COR_ALERTA = (255, 180, 120)
+
+            # Cabeçalho
             draw_text(screen, f"pdi student console v{APP_VERSION}", 20, 20, font)
-            draw_text(
-                screen,
-                f"modo: {MODE_LABELS[RUN_MODE]}",
-                20,
-                58,
-                small_font,
-                color=(120, 255, 120),
-            )
+            draw_text(screen, f"modo: {MODE_LABELS[RUN_MODE]}", 20, 58, small_font, COR_PDI)
+            draw_text(screen, "esc: sair", 20, 82, tiny_font)
 
-            draw_text(screen, "fonte", 20, 100, small_font)
-            draw_text(screen, source_description[:35], 20, 126, tiny_font)
-            draw_text(
-                screen,
-                f"stream: {'ok' if source_status['opened'] else 'sem frame'}",
-                20,
-                148,
-                tiny_font,
-            )
-            draw_text(screen, f"frames: {source_status['frames_received']}", 20, 170, tiny_font)
-            draw_text(screen, f"reconexões: {source_status['reconnects']}", 20, 192, tiny_font)
-            draw_text(screen, f"pipeline: {processing_ms:.1f} ms", 20, 214, tiny_font)
 
-            draw_text(screen, "controle", 20, 258, small_font)
-            draw_text(screen, control_description[:35], 20, 284, tiny_font)
-            draw_text(screen, f"velocidade: {speed}", 20, 306, tiny_font)
-            draw_text(screen, f"comando: {command}", 20, 328, tiny_font)
+            # Fonte do vídeo
+            draw_text(screen, "fonte", 20, 116, small_font)
+            draw_text(screen, source_description[:35], 20, 140, tiny_font)
+            draw_text(screen, f"stream: {'ok' if source_status['opened'] else 'sem frame'}", 20, 162, tiny_font)
+            draw_text(screen, f"frames: {source_status['frames_received']}", 20, 184, tiny_font)
+            draw_text(screen, f"reconexões: {source_status['reconnects']}", 20, 206, tiny_font)
+            draw_text(screen, f"pipeline: {processing_ms:.2f} ms", 20, 228, tiny_font)
+
+
+            # Controle do robô
+            draw_text(screen, "controle", 20, 264, small_font)
+            draw_text(screen, control_description[:35], 20, 290, tiny_font)
+            draw_text(screen, f"velocidade: {speed}", 20, 312, tiny_font)
+            draw_text(screen, f"comando: {command}", 20, 334, tiny_font)
             draw_text(
                 screen,
                 f"flash: {'on' if flash_enabled else 'off'}" if control_enabled else "flash: n/a",
-                20,
-                350,
-                tiny_font,
+                20, 356, tiny_font
             )
 
-            draw_text(screen, "comunicação", 20, 394, small_font)
-            udp_color = (120, 255, 120) if robot_status["send_errors"] == 0 else (255, 180, 120)
-            draw_text(screen, f"pacotes: {robot_status['packets_sent']}", 20, 420, tiny_font, udp_color)
-            draw_text(screen, f"erros udp: {robot_status['send_errors']}", 20, 442, tiny_font, udp_color)
+
+            # Nosso módulo de avaliação de PDI
+            draw_text(screen, "PDI - avaliacao", 20, 394, small_font, COR_PDI)
+
+            draw_text(screen, f"filtro: {filtro_nome}" if image_processing.modo_atual != 5 else "filtro: Etiqueta", 20, 420, tiny_font, COR_PDI)
+            draw_text(screen, f"param: {filtro_params}" if image_processing.modo_atual != 5 else "parametros: painel da imagem", 20, 442, tiny_font, COR_PDI)
+            draw_text(screen, f"mediana: {mediana_txt}", 20, 464, tiny_font, COR_PDI)
+            draw_text(screen, f"P95: {p95_txt}", 20, 486, tiny_font, COR_PDI)
+            draw_text(screen, f"amostras: {qtd_amostras}/100", 20, 508, tiny_font, COR_PDI)
+
+
+            # Comunicação
+            draw_text(screen, "comunicacao", 20, 544, small_font)
+
+            cor_udp = COR_TEXTO if robot_status["send_errors"] == 0 else COR_ALERTA
+
+            draw_text(screen, f"pacotes: {robot_status['packets_sent']}", 20, 570, tiny_font, cor_udp)
+            draw_text(screen, f"erros udp: {robot_status['send_errors']}", 20, 592, tiny_font, cor_udp)
+
             draw_text(
                 screen,
                 f"fail-safe: {'ativo' if robot_status['failsafe_active'] else 'normal'}",
-                20,
-                464,
-                tiny_font,
-                (255, 180, 120) if robot_status["failsafe_active"] else (120, 255, 120),
+                20, 614, tiny_font,
+                COR_ALERTA if robot_status["failsafe_active"] else COR_TEXTO
             )
 
-            draw_text(screen, "controles", 20, 518, small_font)
-            if control_enabled:
-                draw_text(screen, "wasd / setas: mover", 20, 544, tiny_font)
-                draw_text(screen, "espaço: parar", 20, 566, tiny_font)
-                draw_text(screen, "+ / -: velocidade", 20, 588, tiny_font)
-                draw_text(screen, "l: flash", 20, 610, tiny_font)
-            else:
-                draw_text(screen, "modo de mídia: sem controle", 20, 544, tiny_font)
-            draw_text(screen, "esc: sair", 20, 632, tiny_font)
 
-            if processing_error:
-                draw_text(screen, "erro no pipeline", 20, 684, small_font, color=(255, 120, 120))
-                draw_text(screen, processing_error[:32], 20, 710, tiny_font, color=(255, 120, 120))
+            # Controles disponíveis
+            draw_text(screen, "controles", 20, 652, small_font)
+
+            if control_enabled:
+                draw_text(screen, "wasd / setas: mover", 20, 678, tiny_font)
+                draw_text(screen, "espaco: parar", 20, 700, tiny_font)
+                draw_text(screen, "+ / -: velocidade", 20, 722, tiny_font)
+                draw_text(screen, "l: flash", 20, 744, tiny_font)
+                draw_text(screen, "tab: comparar original", 20, 766, tiny_font)
+            else:
+                draw_text(screen, "modo de midia: sem controle", 20, 678, tiny_font)
+                draw_text(screen, "tab: comparar original", 20, 700, tiny_font)
+                if RUN_MODE == "video":
+                    draw_text(screen, "P: continuar" if source.paused else "P: pausar", 20, 722, tiny_font)
 
             if processed_frame is not None:
-                surface = CameraViewer.frame_to_surface(processed_frame, target_size=(960, 720))
+                # TAB pressionado: mostra o frame recebido, sem filtro.
+                # TAB solto: mostra o resultado do filtro selecionado.
+                if keys[pygame.K_TAB]:
+                    frame_exibido = input_frame
+                else:
+                    frame_exibido = processed_frame
+                if image_processing.modo_atual == 5:
+                    inspection.draw(screen, frame_exibido, tiny_font)
+                    surface = None
+                else:
+                    surface = CameraViewer.frame_to_surface(frame_exibido, target_size=(960, 720))
+                
                 if surface is not None:
-                    screen.blit(surface, (300, 40))
-                    draw_text(screen, "saída de pc_app/image_processing.py", 310, 766, tiny_font)
+                        screen.blit(surface, (300, 40))
+                        descricao = ("ORIGINAL (TAB pressionado)" if keys[pygame.K_TAB] else "PROCESSADA (segure TAB para comparar)")
+                        draw_text(screen, descricao, 310, 766, tiny_font)
+            
             elif processing_error:
                 draw_text(screen, "pipeline de pdi indisponível", 500, 360, font, color=(255, 120, 120))
             else:

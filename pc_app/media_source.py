@@ -21,6 +21,7 @@ class MediaFileSource:
     def __init__(self, source, loop=True):
         self.path = Path(source).expanduser().resolve()
         self.loop = bool(loop)
+        self.paused = False
 
         if not self.path.is_file():
             raise FileNotFoundError(f"arquivo de mídia não encontrado: {self.path}")
@@ -94,10 +95,17 @@ class MediaFileSource:
                 return None
             return self.latest_frame.copy()
 
-        self._advance_video()
+        if not self.paused:
+            self._advance_video()
         if not self._opened or self.latest_frame is None:
             return None
         return self.latest_frame.copy()
+
+    def toggle_pause(self):
+        if not self._is_image:
+            self.paused = not self.paused
+            if not self.paused:
+                self._next_frame_at = time.monotonic()
 
     def get_status(self):
         return {
