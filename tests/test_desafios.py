@@ -36,7 +36,7 @@ class DesafiosTest(unittest.TestCase):
 
     def test_noturna_e_brilho_michelly(self):
         frame=np.full((48,64,3),40,np.uint8)
-        for mode in (1,2):
+        for mode in (1,):
             pdi.set_modo(mode);pdi.alternar_noturna()
             self.assertGreater(pdi.process_frame(frame).mean(),frame.mean())
             pdi.desafios[mode]['brilho']=-100
@@ -51,7 +51,7 @@ class DesafiosTest(unittest.TestCase):
 
     def test_segmentacao_igual_armando(self):
         frame=np.random.default_rng(4).integers(0,256,(80,120,3),dtype=np.uint8)
-        pdi.set_modo(3);pdi.desafios[3]['metodo']='Gaussiana'
+        pdi.set_modo(2);pdi.desafios[2]['metodo']='Gaussiana'
         expected=cv2.adaptiveThreshold(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY),255,cv2.ADAPTIVE_THRESH_GAUSSIAN_C,cv2.THRESH_BINARY,15,4)
         np.testing.assert_array_equal(pdi.process_frame(frame),expected)
 
@@ -63,8 +63,8 @@ class DesafiosTest(unittest.TestCase):
     def test_restauracao_isolada_e_original(self):
         frame=np.full((48,64,3),80,np.uint8)
         pdi.ruidos['mediana']=True
-        pdi.desafios[2]['brilho']=70
-        for mode in (1,2,3):
+        pdi.desafios[1]['brilho']=70
+        for mode in (1,2):
             pdi.set_modo(mode);pdi.restaurar_desafio()
             np.testing.assert_array_equal(pdi.process_frame(frame),frame)
             self.assertTrue(pdi.ruidos['mediana'])

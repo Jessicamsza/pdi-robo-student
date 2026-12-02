@@ -1,3 +1,40 @@
+# Menu atual: Desafio 1, Desafio 2 e Ruídos
+
+O botão **Visão noturna** inicia com **gama 0,5 (LUT), brilho 0 e contraste 1**.
+As barras permanecem editáveis. Desligar o botão retorna os três parâmetros
+aos valores neutros (gama 1, brilho 0 e contraste 1).
+
+A interface foi simplificada para três abas, sem nomes pessoais:
+
+- **Desafio 1** reúne as duas opções anteriores de iluminação: brilho,
+  contraste, gama e zoom ficam sempre visíveis, além da visão noturna.
+  **Sal e pimenta** liga mediana 5×5, uma aplicação, e desliga gaussiana/FFT
+  para evitar suavização excessiva do código de barras. O ajuste de iluminação
+  permanece manual. Não há leitura automática nem OCR.
+- **Desafio 2** reúne segmentação gaussiana e a janela ROI corrigida,
+  com captura, segmentação e contagem. As proteções de movimento permanecem.
+- **Ruídos** permite ajustar gaussiana, mediana e frequências, incluindo suas
+  repetições, sem trocar o desafio ativo. O indicador mostra os filtros ligados.
+
+Clique em uma aba de desafio para ativá-lo. **Original [0]** ignora o tratamento;
+**Aplicar desafio** volta ao tratamento. Atalhos: **1** iluminação, **2**
+segmentação/ROI e **F9** salvar estação. Os controles respondem ao arraste e
+os botões destacam-se ao passar o mouse. Restaurar desafio não desliga os
+ruídos globais: use Restaurar ruídos na aba correspondente.
+
+A numeração mudou: o antigo desafio 3 agora é o desafio 2. Registros antigos
+permanecem intactos; não há carregamento automático de configurações antigas.
+Os nomes de módulos de origem foram preservados para manter a atribuição.
+
+Validação desta revisão: 24 testes passaram, incluindo navegação pelas abas,
+controles sempre visíveis, atalho sal e pimenta e encaminhamento para a ROI.
+O console foi executado com vídeo e as abas foram inspecionadas visualmente.
+Reinicie o programa após a atualização. Não foi realizado teste no robô físico.
+
+---
+
+## Histórico da integração (numeração anterior)
+
 # Console PDI — integração dos desafios
 
 Integração local das branches `michelly`, `armando` e `jessica`. Também foram

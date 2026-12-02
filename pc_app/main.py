@@ -52,7 +52,7 @@ MODE_LABELS = {
 }
 
 
-PROFILE_KEYS = {pygame.K_0: 0, pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3}
+PROFILE_KEYS = {pygame.K_0: 0, pygame.K_1: 1, pygame.K_2: 2}
 
 
 def console_title():
@@ -205,7 +205,7 @@ def main():
                 elif event.key == pygame.K_SPACE:
                     robot.stop()
                 elif event.key in PROFILE_KEYS:
-                    image_processing.set_modo(PROFILE_KEYS[event.key])
+                    panel.select_mode(PROFILE_KEYS[event.key])
                     logger.info("perfil PDI: %s", image_processing.NOMES[image_processing.modo_atual])
                     pygame.display.set_caption(console_title())
                 elif event.key == pygame.K_ESCAPE:
@@ -295,7 +295,6 @@ def main():
                 else:
                     draw_text(screen, "Sem imagem valida", x+20, 270, small_font, (255,180,100))
 
-            panel.draw_roi(screen)
             status_lines = [
                 f"Fonte: {source_description[:88]}",
                 f"Stream: {'OK' if source_status['opened'] else 'SEM IMAGEM'} | "
@@ -305,7 +304,7 @@ def main():
                 f"UDP: {robot_status['packets_sent']} pacotes | Erros: {robot_status['send_errors']} | "
                 f"Fail-safe: {'ativo' if robot_status['failsafe_active'] else 'normal'}",
                 "WASD / setas: dirigir | ESPACO: parar | +/-: velocidade | L: flash",
-                "0: original | 1/2/3: desafio | F9: salvar | ESC: sair",
+                "0: original | 1/2: desafio | F9: salvar | ESC: sair",
                 "Ao arrastar um ajuste ou perder foco, o console comanda parada.",
                 "Restaurar desafio preserva ruidos. Use Restaurar ruidos para limpa-los.",
             ]

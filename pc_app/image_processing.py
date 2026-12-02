@@ -4,8 +4,7 @@ import cv2
 import numpy as np
 from pipelines import armando, jessica, michelly
 
-NOMES = {0: 'Original', 1: 'Desafio 1 - Michelly',
-         2: 'Desafio 2 - Michelly', 3: 'Desafio 3 - Armando'}
+NOMES = {0: 'Original', 1: 'Desafio 1', 2: 'Desafio 2'}
 RUIDOS_PADRAO = {
     'gaussiana': False, 'kernel_gaussiana': 5, 'vezes_gaussiana': 1,
     'mediana': False, 'kernel_mediana': 5, 'vezes_mediana': 1,
@@ -13,8 +12,7 @@ RUIDOS_PADRAO = {
 }
 DESAFIOS_PADRAO = {
     1: {'noturna': False, 'brilho': 0, 'contraste': 1.0, 'gamma': 1.0, 'zoom': 1.0},
-    2: {'noturna': False, 'brilho': 0, 'contraste': 1.0, 'gamma': 1.0},
-    3: {'metodo': 'Original', 'janela': 15, 'constante': 4,
+    2: {'metodo': 'Original', 'janela': 15, 'constante': 4,
         'roi': (0.25, 0.25, 0.75, 0.75)},
 }
 ruidos = RUIDOS_PADRAO.copy()
@@ -43,10 +41,10 @@ def restaurar_ruidos():
 def alternar_noturna():
     config = desafios[modo_atual]
     config['noturna'] = not config['noturna']
-    # Preset da Michelly. As barras continuam editáveis depois de ativá-lo.
-    config.update(brilho=20 if config['noturna'] else 0,
-                  contraste=1.6 if config['noturna'] else 1.0,
-                  gamma=1.0)
+    # Clareia pela LUT gama; brilho e contraste ficam neutros para ajuste manual.
+    config.update(brilho=0,
+                  contraste=1.0,
+                  gamma=0.5 if config['noturna'] else 1.0)
 
 
 def aplicar_ruidos(frame):
@@ -83,7 +81,7 @@ def process_frame(frame_bgr):
         return frame_bgr.copy()
     result = aplicar_ruidos(frame_bgr)
     config = desafios[modo_atual]
-    if modo_atual in (1, 2):
+    if modo_atual == 1:
         result = michelly.ajuste_linear(result, config['contraste'], config['brilho'])
         result = michelly.gamma_lut(result, config['gamma'])
         if modo_atual == 1 and config['zoom'] > 1:
