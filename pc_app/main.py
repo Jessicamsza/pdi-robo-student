@@ -217,7 +217,11 @@ def main():
                     processing_ms = (time.perf_counter() - started_at) * 1000.0
 
             keys = pygame.key.get_pressed()
-            command = get_manual_command(keys) if control_enabled and not painel.aberto else "stop"
+            command = "stop"
+            if control_enabled:
+                command = get_manual_command(keys)
+                if command == "stop":
+                    command = painel.comando_teclado() or "stop"
 
             # quando existe robô, ausência de referência visual sempre força parada.
             if keys[pygame.K_SPACE] or processed_frame is None:

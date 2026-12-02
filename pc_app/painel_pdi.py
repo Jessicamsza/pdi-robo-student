@@ -1,9 +1,14 @@
 import tkinter as tk
 import base64
+import queue
+import threading
+import time
 from typing import Any
 import cv2
+import numpy as np
 import image_processing
 import video_control
+from roi_tool import DESCRICOES_PRESET, PRESETS_SEGMENTACAO, JanelaROI
 
 
 class PainelPDI:
@@ -20,6 +25,13 @@ class PainelPDI:
 
     def __init__(self):
         self.aberto = False
+        self.avancado = False
+        # O decodificador de video (ffmpeg) nao aceita acesso de dois threads.
+        # O painel so PEDE acoes de video; o thread principal as executa em atualizar().
+        self._estado_video = None
+        self._video_cmds: queue.Queue = queue.Queue()
+        self._video_busca: float | None = None
+        self._teclas: dict[str, float | None] = {}
         self._lab_original = None
         self._lab_config: dict[str, Any] = {}
         self.config: dict[str, Any] = {
@@ -47,12 +59,61 @@ class PainelPDI:
             "fft_raio": (1, 15), "fft_exclusao": (5, 80),
         }
         self.filtros = ["Nenhum", "Mediana", "Gaussiano"]
+        # O Tk roda no PROPRIO thread. Misturar Tk e pygame no mesmo thread faz o
+        # Python travar ("PyEval_RestoreThread ... GIL") ao arrastar janelas no Windows.
+        self._fila: queue.Queue = queue.Queue()
+        self._pronto = threading.Event()
+        self._erro_thread: BaseException | None = None
+        self._thread = threading.Thread(target=self._executar, name="painel-pdi", daemon=True)
+        self._thread.start()
+        self._pronto.wait(10)
+        if self._erro_thread is not None:
+            raise self._erro_thread
+
+    def _executar(self):
+        try:
+            self._construir()
+        except BaseException as erro:  # repassa o erro para o thread principal
+            self._erro_thread = erro
+            self._pronto.set()
+            return
+        self._pronto.set()
+        self.janela.mainloop()
+        try:
+            self.janela.destroy()
+        except tk.TclError:
+            pass
+
+    def _ciclo(self):
+        """Roda no thread do Tk: atende pedidos do main e redesenha o video."""
+        try:
+            while True:
+                acao = self._fila.get_nowait()
+                if acao == "alternar":
+                    self.alternar()
+                elif acao == "sair":
+                    self.janela.quit()
+                    return
+        except queue.Empty:
+            pass
+        if self.aberto and self.aba_atual == "Video" and not self._arrastando_video:
+            self._desenhar()
+        self.janela.after(40, self._ciclo)
+
+    def _construir(self):
         self.janela = tk.Tk()
         self.janela.title("Painel de Processamento PDI")
-        self.janela.geometry("530x620")
+        self.janela.geometry("580x620")
         self.janela.resizable(False, False)
         self.janela.configure(bg=self.FUNDO)
         self.janela.protocol("WM_DELETE_WINDOW", self.fechar)
+
+        # Teclas capturadas pelo Tk: quando o painel tem o foco, o pygame nao
+        # recebe o teclado, entao o controle do robo precisa vir daqui.
+        self.janela.bind_all("<KeyPress>", self._tecla_pressionada)
+        self.janela.bind_all("<KeyRelease>", self._tecla_solta)
+        self.janela.bind("<FocusOut>", lambda _e: self._teclas.clear())
+
         cabecalho = tk.Canvas(self.janela, height=65, bg=self.BARRA,
                              highlightthickness=0, borderwidth=0)
         cabecalho.pack(fill="x")
@@ -61,7 +122,7 @@ class PainelPDI:
         abas = tk.Frame(self.janela, bg=self.FUNDO)
         abas.pack(fill="x", padx=25, pady=(12, 6))
         self.botoes_abas = {}
-        for nome in ("Principal", "Segmentacao", "Ruidos", "Video", "Laboratorio"):
+        for nome in ("Principal", "Segmentacao", "ROI", "Ruidos", "Video", "Laboratorio"):
             botao = tk.Button(
                 abas, text=nome, font=("Arial", 10), fg=self.TEXTO,
                 bg=self.BOTAO, activeforeground=self.TEXTO,
@@ -71,8 +132,9 @@ class PainelPDI:
             botao.pack(side="left", fill="x", expand=True, padx=(0, 5))
             self.botoes_abas[nome] = botao
         self.areas = {}
-        for nome, altura in (("Principal", 840), ("Segmentacao", 1560),
-                            ("Ruidos", 650), ("Video", 350), ("Laboratorio", 550)):
+        for nome, altura in (("Principal", 840), ("Segmentacao", 320),
+                            ("ROI", 330), ("Ruidos", 650), ("Video", 350),
+                            ("Laboratorio", 550)):
             area = tk.Frame(self.janela, bg=self.FUNDO)
             canvas = tk.Canvas(area, bg=self.FUNDO, highlightthickness=0,
                                borderwidth=0, scrollregion=(0, 0, 505, altura))
@@ -93,7 +155,45 @@ class PainelPDI:
         self._arrastando_video = False
         self._trocar_aba("Principal")
         self.janela.withdraw()
+        self.janela.after(40, self._ciclo)
 
+    # ---------- teclado (controle do robo com o painel aberto) ----------
+    def _tecla_pressionada(self, evento):
+        tecla = evento.keysym.lower()
+        if tecla == "f":
+            self.fechar()
+            return
+        self._teclas[tecla] = None  # None = ainda pressionada
+
+    def _tecla_solta(self, evento):
+        tecla = evento.keysym.lower()
+        if tecla in self._teclas:
+            # pequena tolerancia: o auto-repeat do X11 manda release+press seguidos
+            self._teclas[tecla] = time.monotonic()
+
+    def teclas_ativas(self):
+        agora = time.monotonic()
+        for tecla, solta_em in list(self._teclas.items()):
+            if solta_em is not None and agora - solta_em > 0.08:
+                self._teclas.pop(tecla, None)
+        return set(self._teclas)
+
+    def comando_teclado(self):
+        """Comando manual vindo do teclado enquanto o painel tem o foco (ou None)."""
+        ativas = self.teclas_ativas()
+        if "space" in ativas:
+            return "stop"
+        if ativas & {"w", "up"}:
+            return "forward"
+        if ativas & {"s", "down"}:
+            return "backward"
+        if ativas & {"a", "left"}:
+            return "left"
+        if ativas & {"d", "right"}:
+            return "right"
+        return None
+
+    # ---------- abas e desenho ----------
     def _rolar(self, evento, canvas):
         canvas.yview_scroll(-1 if evento.delta > 0 else 1, "units")
 
@@ -165,6 +265,8 @@ class PainelPDI:
             self._desenhar_principal()
         elif self.aba_atual == "Segmentacao":
             self._desenhar_segmentacao()
+        elif self.aba_atual == "ROI":
+            self._desenhar_roi()
         elif self.aba_atual == "Ruidos":
             self._desenhar_ruidos()
         elif self.aba_atual == "Video":
@@ -187,27 +289,62 @@ class PainelPDI:
         self._slider("intensidade_nitidez", "Intensidade", 675)
         self._botao("restaurar", "Restaurar tudo", 270, 730, 470, 765)
 
+    def _preset_ativo(self):
+        for nome, valores in PRESETS_SEGMENTACAO.items():
+            if all(self.config.get(k) == v for k, v in valores.items()):
+                return nome
+        return None
+
     def _desenhar_segmentacao(self):
-        self._texto(25, 20, "Binarizacao", 19)
-        self._check("cinza", "Escala de cinza", 54)
-        self._opcoes("binarizacao", ("Nenhuma", "Manual", "Otsu", "Adaptativa Gaussiana", "Sauvola"), 99)
-        self._slider("limiar", "Limiar manual", 300)
-        self._slider("janela_adaptativa", "Janela local", 375)
-        self._slider("constante_c", "Constante C (gaussiana)", 450)
-        self._slider("sauvola_k", "Sauvola k", 525)
-        self._texto(25, 565, "Otsu calcula um limiar global automaticamente.", 13)
-        self._texto(25, 615, "Realce morfologico", 19)
-        self._opcoes("realce_morfologico", ("Nenhum", "Top-hat", "Black-hat"), 655)
-        self._slider("kernel_realce", "Janela do realce", 780)
-        self._texto(25, 825, "Deteccao de bordas", 19)
-        self._opcoes("bordas", ("Nenhuma", "Sobel", "Laplaciano", "Canny"), 865)
-        self._opcoes("direcao_sobel", ("X", "Y", "Magnitude"), 958, 3)
-        self._slider("kernel_bordas", "Kernel Sobel/Laplaciano", 1085)
-        self._slider("canny_min", "Canny minimo", 1160)
-        self._slider("canny_max", "Canny maximo", 1235)
-        self._texto(25, 1280, "Morfologia", 19)
-        self._opcoes("morfologia", ("Nenhuma", "Erosao", "Dilatacao", "Abertura", "Fechamento"), 1320)
-        self._slider("kernel_morfologia", "Kernel morfologia", 1490)
+        ativo = self._preset_ativo()
+        self._texto(25, 20, "Segmentacao", 19)
+        self._texto(25, 58, "Escolha um modo pronto:", 14)
+        for i, nome in enumerate(PRESETS_SEGMENTACAO):
+            x = 25 + (i % 2) * 223
+            y = 90 + (i // 2) * 48
+            self._botao(f"preset:{nome}", nome, x, y, x + 215, y + 38, ativo == nome)
+        self._texto(25, 195, f"Modo atual: {ativo or 'Personalizado'}", 14, cor=self.VERDE)
+        if ativo:
+            self._texto(25, 220, DESCRICOES_PRESET[ativo], 13)
+        self._botao("avancado", "Avancado  [-]" if self.avancado else "Avancado  [+]",
+                    25, 255, 470, 291, self.avancado)
+        if not self.avancado:
+            self.canvas.configure(scrollregion=(0, 0, 505, 320))
+            return
+
+        d = 290  # os controles completos ficam abaixo do botao Avancado
+        self.canvas.configure(scrollregion=(0, 0, 505, 1560 + d))
+        self._texto(25, 20 + d, "Binarizacao", 19)
+        self._check("cinza", "Escala de cinza", 54 + d)
+        self._opcoes("binarizacao", ("Nenhuma", "Manual", "Otsu", "Adaptativa Gaussiana", "Sauvola"), 99 + d)
+        self._slider("limiar", "Limiar manual", 300 + d)
+        self._slider("janela_adaptativa", "Janela local", 375 + d)
+        self._slider("constante_c", "Constante C (gaussiana)", 450 + d)
+        self._slider("sauvola_k", "Sauvola k", 525 + d)
+        self._texto(25, 565 + d, "Otsu calcula um limiar global automaticamente.", 13)
+        self._texto(25, 615 + d, "Realce morfologico", 19)
+        self._opcoes("realce_morfologico", ("Nenhum", "Top-hat", "Black-hat"), 655 + d)
+        self._slider("kernel_realce", "Janela do realce", 780 + d)
+        self._texto(25, 825 + d, "Deteccao de bordas", 19)
+        self._opcoes("bordas", ("Nenhuma", "Sobel", "Laplaciano", "Canny"), 865 + d)
+        self._opcoes("direcao_sobel", ("X", "Y", "Magnitude"), 958 + d, 3)
+        self._slider("kernel_bordas", "Kernel Sobel/Laplaciano", 1085 + d)
+        self._slider("canny_min", "Canny minimo", 1160 + d)
+        self._slider("canny_max", "Canny maximo", 1235 + d)
+        self._texto(25, 1280 + d, "Morfologia", 19)
+        self._opcoes("morfologia", ("Nenhuma", "Erosao", "Dilatacao", "Abertura", "Fechamento"), 1320 + d)
+        self._slider("kernel_morfologia", "Kernel morfologia", 1490 + d)
+
+    def _desenhar_roi(self):
+        self._texto(25, 20, "ROI (regiao de interesse)", 19)
+        self._texto(25, 65, "1. Congele um frame da camera.", 14)
+        self._texto(25, 90, "2. Arraste o mouse para marcar a regiao.", 14)
+        self._texto(25, 115, "3. Escolha a segmentacao ou ative a contagem.", 14)
+        self._botao("roi_capturar", "Capturar frame", 25, 165, 230, 200)
+        self._botao("roi_abrir", "Abrir imagem", 255, 165, 470, 200)
+        self._texto(25, 240, "A contagem detecta objetos alongados (lapis,", 13)
+        self._texto(25, 262, "pincel de quadro) e desenha um retangulo em", 13)
+        self._texto(25, 284, "cada um. Ajuste os controles na janela da ROI.", 13)
 
     def _desenhar_ruidos(self):
         self._texto(25, 20, "Filtros de ruido", 19)
@@ -239,7 +376,7 @@ class PainelPDI:
 
     def _desenhar_video(self):
         self._texto(25, 20, "Controle do video", 19)
-        estado = video_control.estado()
+        estado = self._estado_video
         self.barra_video = (25, 77, 480, 99)
         self._retangulo(25, 84, 480, 92, self.TRILHO, 3)
         if estado:
@@ -255,22 +392,23 @@ class PainelPDI:
         self._botao("pausar_video", "Reproduzir" if estado and estado["pausado"] else "Pausar",
                     155, 115, 350, 150)
         self._botao("avancar_video", "+5 s", 375, 115, 480, 150)
-    @staticmethod
 
+    @staticmethod
     def _tempo(segundos):
         segundos = max(0, int(segundos))
         return f"{segundos // 60:02d}:{segundos % 60:02d}"
-    @staticmethod
 
+    @staticmethod
     def _dentro(pos, area):
         x, y = pos
         x1, y1, x2, y2 = area
         return x1 <= x <= x2 and y1 <= y <= y2
 
+    # ---------- mouse ----------
     def _pressionar(self, evento):
         pos = (evento.x, self.canvas.canvasy(evento.y))
         if self.aba_atual == "Video" and self._dentro(pos, self.barra_video):
-            if video_control.estado() is not None:
+            if self._estado_video is not None:
                 self._arrastando_video = True
                 self._buscar_video(evento.x)
             return
@@ -280,6 +418,11 @@ class PainelPDI:
             if nome.startswith("set:"):
                 _, chave, valor = nome.split(":", 2)
                 self.config[chave] = valor
+            elif nome.startswith("preset:"):
+                self.config.update(PRESETS_SEGMENTACAO[nome.split(":", 1)[1]])
+            elif nome == "avancado":
+                self.avancado = not self.avancado
+                self.canvas.yview_moveto(0)
             elif nome == "rep_menos":
                 self.config["repeticoes_filtro"] = max(1, self.config["repeticoes_filtro"]-1)
             elif nome == "rep_mais":
@@ -287,13 +430,15 @@ class PainelPDI:
             elif nome == "restaurar":
                 self.restaurar()
             elif nome == "voltar_video":
-                video_control.deslocar(-5)
+                self._video_cmds.put((video_control.deslocar, (-5,)))
             elif nome == "pausar_video":
-                video_control.pausar_ou_reproduzir()
+                self._video_cmds.put((video_control.pausar_ou_reproduzir, ()))
             elif nome == "avancar_video":
-                video_control.deslocar(5)
+                self._video_cmds.put((video_control.deslocar, (5,)))
             elif nome.startswith("lab_"):
                 self._laboratorio(nome[4:])
+            elif nome.startswith("roi_"):
+                self._roi(nome[4:])
             else:
                 self.config[nome] = not self.config[nome]
             self._desenhar()
@@ -320,7 +465,7 @@ class PainelPDI:
         self._desenhar()
 
     def _buscar_video(self, x):
-        video_control.posicionar(max(0.0, min(1.0, (x-25)/455)))
+        self._video_busca = max(0.0, min(1.0, (x-25)/455))  # so a ultima posicao importa
         self._desenhar()
 
     def _mover(self, evento):
@@ -333,6 +478,25 @@ class PainelPDI:
         self.arrastando = None
         self._arrastando_video = False
 
+    # ---------- ROI ----------
+    def _roi(self, acao):
+        from tkinter import filedialog, messagebox
+        if acao == "capturar":
+            imagem = image_processing.obter_frame_atual()
+            if imagem is None:
+                messagebox.showwarning("ROI", "Nenhum frame recebido ainda.")
+                return
+        else:
+            caminho = filedialog.askopenfilename(filetypes=[("Imagens", "*.png *.jpg *.jpeg *.bmp")])
+            if not caminho:
+                return
+            imagem = cv2.imdecode(np.fromfile(caminho, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if imagem is None:
+                messagebox.showerror("ROI", "Nao foi possivel abrir a imagem.")
+                return
+        JanelaROI(self.janela, imagem, self.config.copy())
+
+    # ---------- laboratorio ----------
     def _laboratorio(self, acao):
         from tkinter import filedialog, messagebox
         if acao == "capturar":
@@ -345,8 +509,6 @@ class PainelPDI:
             caminho = filedialog.askopenfilename(filetypes=[("Imagens", "*.png *.jpg *.jpeg *.bmp")])
             if not caminho:
                 return
-            from pathlib import Path
-            import numpy as np
             self._lab_original = cv2.imdecode(np.fromfile(caminho, dtype=np.uint8), cv2.IMREAD_COLOR)
             if self._lab_original is None:
                 messagebox.showerror("Laboratorio", "Nao foi possivel abrir a imagem.")
@@ -428,7 +590,7 @@ class PainelPDI:
         atualizar()
 
     def restaurar(self):
-        self.config.clear()
+        # sem clear(): o thread principal le este dict ao mesmo tempo
         self.config.update(image_processing.CONFIG_PADRAO)
         self._desenhar()
 
@@ -441,18 +603,32 @@ class PainelPDI:
         self.aberto = False
         self.arrastando = None
         self._arrastando_video = False
+        self._teclas.clear()
         self.janela.withdraw()
 
     def alternar(self):
+        if threading.current_thread() is not self._thread:
+            self._fila.put("alternar")  # chamado pelo main: o Tk atende no proprio thread
+            return
         if self.aberto:
             self.fechar()
         else:
             self.abrir()
 
     def atualizar(self):
-        self.janela.update()
-        if self.aberto and self.aba_atual == "Video" and not self._arrastando_video:
-            self._desenhar()
+        """Chamado pelo loop principal: executa os pedidos de video do painel e
+        atualiza o estado que o painel exibe. O Tk roda sozinho no seu thread."""
+        while True:
+            try:
+                funcao, args = self._video_cmds.get_nowait()
+            except queue.Empty:
+                break
+            funcao(*args)
+        busca, self._video_busca = self._video_busca, None
+        if busca is not None:
+            video_control.posicionar(busca)
+        self._estado_video = video_control.estado()
 
     def encerrar(self):
-        self.janela.destroy()
+        self._fila.put("sair")
+        self._thread.join(2.0)
