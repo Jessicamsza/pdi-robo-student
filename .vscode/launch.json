@@ -1,0 +1,58 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "PDI: testar video",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/pc_app/main.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "env": {
+        "PDI_MODE": "video",
+        "PDI_MEDIA_SOURCE": "${input:video}"
+      }
+    },
+    {
+      "name": "PDI: gateway oficial",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/pc_app/main.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "env": {
+        "PDI_MODE": "gateway",
+        "PDI_GATEWAY_HOST": "${input:gateway}"
+      }
+    },
+    {
+      "name": "PDI: robo de bancada",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/pc_app/main.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "env": {
+        "PDI_MODE": "robot",
+        "PDI_ROBOT_IP": "${input:robot}"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "gateway",
+      "type": "promptString",
+      "description": "Host do gateway oficial"
+    },
+    {
+      "id": "robot",
+      "type": "promptString",
+      "description": "IP da ESP32 de bancada"
+    },
+    {
+      "id": "video",
+      "type": "promptString",
+      "description": "Caminho absoluto do video ou imagem"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "python.defaultInterpreterPath": "/Users/weslley/Desktop/Poli - UPE/2026.2/Processamento Digital de Imagens/pasta sem título/.venv/bin/python",
+  "python.testing.unittestEnabled": true,
+  "python.testing.pytestEnabled": false,
+  "python.testing.unittestArgs": [
+    "-v",
+    "-s",
+    "tests"
+  ]
+}

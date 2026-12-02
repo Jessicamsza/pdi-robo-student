@@ -33,7 +33,9 @@ from config import (
     WINDOW_W,
 )
 from gateway_client import GatewayRobotClient
+import image_processing
 from image_processing import process_frame
+from painel_desafios import PainelDesafios
 from media_source import MediaFileSource
 from null_robot_client import NullRobotClient
 from robot_client import RobotClient
@@ -47,6 +49,13 @@ MODE_LABELS = {
     "robot": "robô direto de desenvolvimento",
     "video": "arquivo local",
 }
+
+
+PROFILE_KEYS = {pygame.K_0: 0, pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3}
+
+
+def console_title():
+    return "Console PDI | " + image_processing.NOMES[image_processing.modo_atual]
 
 
 def configure_logging():
@@ -145,8 +154,11 @@ def main():
 
     pygame.init()
     screen = pygame.display.set_mode((WINDOW_W, WINDOW_H))
-    pygame.display.set_caption(f"pdi student console v{APP_VERSION}")
+    pygame.display.set_caption(console_title())
     clock = pygame.time.Clock()
+    panel = PainelDesafios()
+    save_requested = False
+    focused = True
 
     font = pygame.font.SysFont("monospace", 24)
     small_font = pygame.font.SysFont("monospace", 16)
@@ -168,13 +180,29 @@ def main():
             clock.tick(FPS)
 
             for event in pygame.event.get():
+                action = panel.handle_event(event)
+                if action == "save":
+                    save_requested = True
+                if event.type == pygame.WINDOWFOCUSLOST:
+                    focused = False
+                    robot.stop()
+                elif event.type == pygame.WINDOWFOCUSGAINED:
+                    focused = True
                 if event.type == pygame.QUIT:
                     running = False
                     continue
                 if event.type != pygame.KEYDOWN:
                     continue
 
-                if event.key == pygame.K_ESCAPE:
+                if event.key == pygame.K_F9:
+                    save_requested = True
+                elif event.key == pygame.K_SPACE:
+                    robot.stop()
+                elif event.key in PROFILE_KEYS:
+                    image_processing.set_modo(PROFILE_KEYS[event.key])
+                    logger.info("perfil PDI: %s", image_processing.NOMES[image_processing.modo_atual])
+                    pygame.display.set_caption(console_title())
+                elif event.key == pygame.K_ESCAPE:
                     running = False
                 elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
                     speed = min(MAX_SPEED, speed + SPEED_STEP)
@@ -189,6 +217,9 @@ def main():
                     robot.set_flash(FLASH_ON_VALUE if flash_enabled else FLASH_OFF_VALUE)
                     logger.info("flash: %s", "on" if flash_enabled else "off")
 
+            if not running:
+                robot.stop()
+                break
             input_frame = source.read_frame()
             processed_frame = None
             processing_error = None
@@ -212,7 +243,7 @@ def main():
             command = get_manual_command(keys) if control_enabled else "stop"
 
             # quando existe robô, ausência de referência visual sempre força parada.
-            if keys[pygame.K_SPACE] or processed_frame is None:
+            if keys[pygame.K_SPACE] or processed_frame is None or not focused or panel.interacting:
                 command = "stop"
 
             send_robot_command(robot, command)
@@ -220,78 +251,52 @@ def main():
             robot_status = robot.get_status()
             source_status = source.get_status()
 
-            screen.fill((18, 18, 18))
-            draw_text(screen, f"pdi student console v{APP_VERSION}", 20, 20, font)
-            draw_text(
-                screen,
-                f"modo: {MODE_LABELS[RUN_MODE]}",
-                20,
-                58,
-                small_font,
-                color=(120, 255, 120),
-            )
+            if save_requested:
+                panel.save(input_frame, processed_frame, RUN_MODE)
+                save_requested = False
 
-            draw_text(screen, "fonte", 20, 100, small_font)
-            draw_text(screen, source_description[:35], 20, 126, tiny_font)
-            draw_text(
-                screen,
-                f"stream: {'ok' if source_status['opened'] else 'sem frame'}",
-                20,
-                148,
-                tiny_font,
-            )
-            draw_text(screen, f"frames: {source_status['frames_received']}", 20, 170, tiny_font)
-            draw_text(screen, f"reconexões: {source_status['reconnects']}", 20, 192, tiny_font)
-            draw_text(screen, f"pipeline: {processing_ms:.1f} ms", 20, 214, tiny_font)
+            screen.fill((18, 23, 31))
+            panel.draw(screen)
+            draw_text(screen, "MISSAO NO TUNEL | Console PDI", 365, 16, font)
+            draw_text(screen, f"{MODE_LABELS[RUN_MODE]} | perfil: {image_processing.NOMES[image_processing.modo_atual]}",
+                      365, 52, small_font, (110, 222, 190))
+            for frame, x, label in [(input_frame, 360, "CAMERA ORIGINAL"),
+                                    (processed_frame, 820, "IMAGEM PROCESSADA")]:
+                draw_text(screen, label, x, 92, small_font)
+                pygame.draw.rect(screen, (8, 11, 16), (x, 122, 440, 330))
+                if frame is not None:
+                    height, width = frame.shape[:2]
+                    scale = min(440 / width, 330 / height)
+                    size = (max(1, int(width * scale)), max(1, int(height * scale)))
+                    surface = CameraViewer.frame_to_surface(frame, target_size=size)
+                    position = (x + (440-size[0])//2, 122+(330-size[1])//2)
+                    screen.blit(surface, position)
+                    if x == 360:
+                        panel.original_rect = pygame.Rect(position, size)
+                else:
+                    draw_text(screen, "Sem imagem valida", x+20, 270, small_font, (255,180,100))
 
-            draw_text(screen, "controle", 20, 258, small_font)
-            draw_text(screen, control_description[:35], 20, 284, tiny_font)
-            draw_text(screen, f"velocidade: {speed}", 20, 306, tiny_font)
-            draw_text(screen, f"comando: {command}", 20, 328, tiny_font)
-            draw_text(
-                screen,
-                f"flash: {'on' if flash_enabled else 'off'}" if control_enabled else "flash: n/a",
-                20,
-                350,
-                tiny_font,
-            )
-
-            draw_text(screen, "comunicação", 20, 394, small_font)
-            udp_color = (120, 255, 120) if robot_status["send_errors"] == 0 else (255, 180, 120)
-            draw_text(screen, f"pacotes: {robot_status['packets_sent']}", 20, 420, tiny_font, udp_color)
-            draw_text(screen, f"erros udp: {robot_status['send_errors']}", 20, 442, tiny_font, udp_color)
-            draw_text(
-                screen,
-                f"fail-safe: {'ativo' if robot_status['failsafe_active'] else 'normal'}",
-                20,
-                464,
-                tiny_font,
-                (255, 180, 120) if robot_status["failsafe_active"] else (120, 255, 120),
-            )
-
-            draw_text(screen, "controles", 20, 518, small_font)
-            if control_enabled:
-                draw_text(screen, "wasd / setas: mover", 20, 544, tiny_font)
-                draw_text(screen, "espaço: parar", 20, 566, tiny_font)
-                draw_text(screen, "+ / -: velocidade", 20, 588, tiny_font)
-                draw_text(screen, "l: flash", 20, 610, tiny_font)
-            else:
-                draw_text(screen, "modo de mídia: sem controle", 20, 544, tiny_font)
-            draw_text(screen, "esc: sair", 20, 632, tiny_font)
-
+            panel.draw_roi(screen)
+            status_lines = [
+                f"Fonte: {source_description[:88]}",
+                f"Stream: {'OK' if source_status['opened'] else 'SEM IMAGEM'} | "
+                f"Frames: {source_status['frames_received']} | Reconexoes: {source_status['reconnects']}",
+                f"Processamento: {processing_ms:.1f} ms | Interface: {clock.get_fps():.1f} FPS",
+                f"Comando: {command} | Velocidade: {speed} | Flash: {'on' if flash_enabled else 'off'}",
+                f"UDP: {robot_status['packets_sent']} pacotes | Erros: {robot_status['send_errors']} | "
+                f"Fail-safe: {'ativo' if robot_status['failsafe_active'] else 'normal'}",
+                "WASD / setas: dirigir | ESPACO: parar | +/-: velocidade | L: flash",
+                "0: original | 1/2/3: desafio | F9: salvar | ESC: sair",
+                "Ao arrastar um ajuste ou perder foco, o console comanda parada.",
+                "Restaurar desafio preserva ruidos. Use Restaurar ruidos para limpa-los.",
+            ]
+            if not control_enabled:
+                status_lines[3] = "MODO VIDEO: nenhum comando enviado a motores"
+            for index, text in enumerate(status_lines):
+                draw_text(screen, text, 365, 482+index*27, tiny_font)
             if processing_error:
-                draw_text(screen, "erro no pipeline", 20, 684, small_font, color=(255, 120, 120))
-                draw_text(screen, processing_error[:32], 20, 710, tiny_font, color=(255, 120, 120))
-
-            if processed_frame is not None:
-                surface = CameraViewer.frame_to_surface(processed_frame, target_size=(960, 720))
-                if surface is not None:
-                    screen.blit(surface, (300, 40))
-                    draw_text(screen, "saída de pc_app/image_processing.py", 310, 766, tiny_font)
-            elif processing_error:
-                draw_text(screen, "pipeline de pdi indisponível", 500, 360, font, color=(255, 120, 120))
-            else:
-                draw_text(screen, "aguardando frame", 500, 360, font, color=(255, 210, 120))
+                draw_text(screen, "ERRO: " + processing_error[:85], 365, 754,
+                          tiny_font, (255, 125, 125))
 
             pygame.display.flip()
     finally:
