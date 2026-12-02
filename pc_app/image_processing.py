@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from pipelines import armando, jessica, michelly
 
-NOMES = {0: 'Original', 1: 'Desafio 1', 2: 'Desafio 2'}
+NOMES = {0: 'Original', 1: 'Visao Noturna', 2: 'Segmentacao'}
 RUIDOS_PADRAO = {
     'gaussiana': False, 'kernel_gaussiana': 5, 'vezes_gaussiana': 1,
     'mediana': False, 'kernel_mediana': 5, 'vezes_mediana': 1,

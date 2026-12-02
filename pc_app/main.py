@@ -46,14 +46,18 @@ logger = logging.getLogger(__name__)
 
 
 MODE_LABELS = {
-    "gateway": "gateway da atividade",
-    "robot": "robô direto de desenvolvimento",
-    "video": "arquivo local",
+    "gateway": "gateway",
+    "robot": "robo",
+    "video": "video",
 }
 
+PROFILE_KEYS = {
+    pygame.K_0: 0, pygame.K_KP0: 0,
+    pygame.K_1: 1, pygame.K_KP1: 1,
+    pygame.K_2: 2, pygame.K_KP2: 2,
+}
 
-PROFILE_KEYS = {pygame.K_0: 0, pygame.K_1: 1, pygame.K_2: 2}
-
+NOISE_TAB_KEYS = (pygame.K_3, pygame.K_KP3)
 
 def console_title():
     return "Console PDI | " + image_processing.NOMES[image_processing.modo_atual]
@@ -163,9 +167,8 @@ def main():
     save_requested = False
     focused = True
 
-    font = pygame.font.SysFont("monospace", 24)
     small_font = pygame.font.SysFont("monospace", 16)
-    tiny_font = pygame.font.SysFont("monospace", 14)
+    tiny_font = pygame.font.SysFont("monospace", 13)
 
     speed = DEFAULT_SPEED
     flash_enabled = False
@@ -204,10 +207,6 @@ def main():
                     save_requested = True
                 elif event.key == pygame.K_SPACE:
                     robot.stop()
-                elif event.key in PROFILE_KEYS:
-                    panel.select_mode(PROFILE_KEYS[event.key])
-                    logger.info("perfil PDI: %s", image_processing.NOMES[image_processing.modo_atual])
-                    pygame.display.set_caption(console_title())
                 elif event.key == pygame.K_ESCAPE:
                     running = False
                 elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
@@ -222,6 +221,11 @@ def main():
                     flash_enabled = not flash_enabled
                     robot.set_flash(FLASH_ON_VALUE if flash_enabled else FLASH_OFF_VALUE)
                     logger.info("flash: %s", "on" if flash_enabled else "off")
+                elif event.key in PROFILE_KEYS:
+                    panel.select_mode(PROFILE_KEYS[event.key])
+                    pygame.display.set_caption(console_title())
+                elif event.key in NOISE_TAB_KEYS:
+                    panel.select_tab("ruidos")
 
             if not running:
                 robot.stop()
@@ -249,9 +253,8 @@ def main():
                 robot.stop()
                 try:
                     roi_manager.open(input_frame, from_file=roi_request == "open_image")
-                    panel.message = "ROI: frame congelado; robo parado"
+                    panel.message = "ROI aberto"
                 except Exception as exc:
-                    logger.exception("falha ao abrir ROI")
                     panel.message = f"Erro ROI: {exc}"
                 roi_request = None
             if roi_manager.active:
@@ -259,6 +262,7 @@ def main():
             roi_manager.update()
 
             keys = pygame.key.get_pressed()
+            show_original = keys[pygame.K_TAB] or image_processing.modo_atual == 0
             command = get_manual_command(keys) if control_enabled else "stop"
 
             # quando existe robô, ausência de referência visual sempre força parada.
@@ -276,47 +280,55 @@ def main():
 
             screen.fill((18, 23, 31))
             panel.draw(screen)
-            draw_text(screen, "MISSAO NO TUNEL | Console PDI", 365, 16, font)
-            draw_text(screen, f"{MODE_LABELS[RUN_MODE]} | perfil: {image_processing.NOMES[image_processing.modo_atual]}",
-                      365, 52, small_font, (110, 222, 190))
-            for frame, x, label in [(input_frame, 360, "CAMERA ORIGINAL"),
-                                    (processed_frame, 820, "IMAGEM PROCESSADA")]:
-                draw_text(screen, label, x, 92, small_font)
-                pygame.draw.rect(screen, (8, 11, 16), (x, 122, 440, 330))
-                if frame is not None:
-                    height, width = frame.shape[:2]
-                    scale = min(440 / width, 330 / height)
-                    size = (max(1, int(width * scale)), max(1, int(height * scale)))
-                    surface = CameraViewer.frame_to_surface(frame, target_size=size)
-                    position = (x + (440-size[0])//2, 122+(330-size[1])//2)
-                    screen.blit(surface, position)
-                    if x == 360:
-                        panel.original_rect = pygame.Rect(position, size)
-                else:
-                    draw_text(screen, "Sem imagem valida", x+20, 270, small_font, (255,180,100))
+            cam_x = 365
+            cam_y = 46
+            cam_w = WINDOW_W - 385
+            cam_h = WINDOW_H - 138
 
-            status_lines = [
-                f"Fonte: {source_description[:88]}",
-                f"Stream: {'OK' if source_status['opened'] else 'SEM IMAGEM'} | "
-                f"Frames: {source_status['frames_received']} | Reconexoes: {source_status['reconnects']}",
-                f"Processamento: {processing_ms:.1f} ms | Interface: {clock.get_fps():.1f} FPS",
-                f"Comando: {command} | Velocidade: {speed} | Flash: {'on' if flash_enabled else 'off'}",
-                f"UDP: {robot_status['packets_sent']} pacotes | Erros: {robot_status['send_errors']} | "
-                f"Fail-safe: {'ativo' if robot_status['failsafe_active'] else 'normal'}",
-                "WASD / setas: dirigir | ESPACO: parar | +/-: velocidade | L: flash",
-                "0: original | 1/2: desafio | F9: salvar | ESC: sair",
-                "Ao arrastar um ajuste ou perder foco, o console comanda parada.",
-                "Restaurar desafio preserva ruidos. Use Restaurar ruidos para limpa-los.",
-            ]
-            if roi_manager.active:
-                status_lines[3] = "ROI ABERTA: frame congelado; comando de parada mantido"
-            if not control_enabled:
-                status_lines[3] = "MODO VIDEO: nenhum comando enviado a motores"
-            for index, text in enumerate(status_lines):
-                draw_text(screen, text, 365, 482+index*27, tiny_font)
+            if keys[pygame.K_TAB]:
+                header_text = "ORIGINAL (TAB)"
+                header_color = (255, 205, 110)
+            else:
+                header_text = image_processing.NOMES[image_processing.modo_atual].upper()
+                header_color = (110, 222, 190)
+
+            draw_text(screen, header_text, cam_x, 16, small_font, header_color)
+
+            display_frame = input_frame if show_original else processed_frame
+            pygame.draw.rect(screen, (8, 11, 16), (cam_x, cam_y, cam_w, cam_h))
+
+            if display_frame is not None:
+                height, width = display_frame.shape[:2]
+                scale = min(cam_w / width, cam_h / height)
+                size = (max(1, int(width * scale)), max(1, int(height * scale)))
+                surface = CameraViewer.frame_to_surface(display_frame, target_size=size)
+                position = (cam_x + (cam_w - size[0]) // 2, cam_y + (cam_h - size[1]) // 2)
+                screen.blit(surface, position)
+                panel.original_rect = pygame.Rect(position, size)
+            else:
+                draw_text(screen, "Sem imagem", cam_x + 20, cam_y + cam_h // 2, small_font, (255, 180, 100))
+
+            footer_y = cam_y + cam_h + 14
+            line1 = (
+                f"{MODE_LABELS[RUN_MODE]} | Stream: {'OK' if source_status['opened'] else 'OFF'} | "
+                f"{processing_ms:.1f} ms | {clock.get_fps():.0f} FPS"
+            )
+            if control_enabled:
+                line1 += (
+                    f" | Cmd: {command} | Vel: {speed} | Flash: {'ON' if flash_enabled else 'OFF'} | "
+                    f"UDP err: {robot_status['send_errors']}"
+                )
+            draw_text(screen, line1, cam_x, footer_y, tiny_font)
+            draw_text(
+                screen,
+                "0: Original | 1: Visao Noturna | 2: Segmentacao | 3: Ruidos | TAB: Original | F9: Salvar | ESC: Sair",
+                cam_x,
+                footer_y + 24,
+                tiny_font,
+                (170, 180, 195),
+            )
             if processing_error:
-                draw_text(screen, "ERRO: " + processing_error[:85], 365, 754,
-                          tiny_font, (255, 125, 125))
+                draw_text(screen, "ERRO: " + processing_error[:85], cam_x, footer_y + 48, tiny_font, (255, 125, 125))
 
             pygame.display.flip()
     finally:
