@@ -36,6 +36,7 @@ from gateway_client import GatewayRobotClient
 import image_processing
 from image_processing import process_frame
 from painel_desafios import PainelDesafios
+from roi_manager import RoiManager
 from media_source import MediaFileSource
 from null_robot_client import NullRobotClient
 from robot_client import RobotClient
@@ -157,6 +158,8 @@ def main():
     pygame.display.set_caption(console_title())
     clock = pygame.time.Clock()
     panel = PainelDesafios()
+    roi_manager = RoiManager()
+    roi_request = None
     save_requested = False
     focused = True
 
@@ -181,6 +184,9 @@ def main():
 
             for event in pygame.event.get():
                 action = panel.handle_event(event)
+                if action in ("open_roi", "open_image"):
+                    robot.stop()
+                    roi_request = action
                 if action == "save":
                     save_requested = True
                 if event.type == pygame.WINDOWFOCUSLOST:
@@ -239,11 +245,24 @@ def main():
                 finally:
                     processing_ms = (time.perf_counter() - started_at) * 1000.0
 
+            if roi_request is not None:
+                robot.stop()
+                try:
+                    roi_manager.open(input_frame, from_file=roi_request == "open_image")
+                    panel.message = "ROI: frame congelado; robo parado"
+                except Exception as exc:
+                    logger.exception("falha ao abrir ROI")
+                    panel.message = f"Erro ROI: {exc}"
+                roi_request = None
+            if roi_manager.active:
+                robot.stop()
+            roi_manager.update()
+
             keys = pygame.key.get_pressed()
             command = get_manual_command(keys) if control_enabled else "stop"
 
             # quando existe robô, ausência de referência visual sempre força parada.
-            if keys[pygame.K_SPACE] or processed_frame is None or not focused or panel.interacting:
+            if keys[pygame.K_SPACE] or processed_frame is None or not focused or panel.interacting or roi_manager.active:
                 command = "stop"
 
             send_robot_command(robot, command)
@@ -290,6 +309,8 @@ def main():
                 "Ao arrastar um ajuste ou perder foco, o console comanda parada.",
                 "Restaurar desafio preserva ruidos. Use Restaurar ruidos para limpa-los.",
             ]
+            if roi_manager.active:
+                status_lines[3] = "ROI ABERTA: frame congelado; comando de parada mantido"
             if not control_enabled:
                 status_lines[3] = "MODO VIDEO: nenhum comando enviado a motores"
             for index, text in enumerate(status_lines):
@@ -305,6 +326,7 @@ def main():
         robot.set_flash(FLASH_OFF_VALUE)
         robot.close()
         source.release()
+        roi_manager.close()
         pygame.quit()
 
 

@@ -72,10 +72,10 @@ class PainelDesafios:
             if c['metodo']=='Gaussiana':
                 self.slider(screen,c,'janela','Janela adaptativa gaussiana',3,51,2,502)
                 self.slider(screen,c,'constante','Constante C',-20,20,1,550)
-            elif c['metodo']=='ROI':
-                self.text(screen,'Arraste na CAMERA ORIGINAL',14,504)
-                self.text(screen,'para selecionar a regiao de interesse.',14,528)
-                self.text(screen,'A regiao selecionada aparece ampliada.',14,552)
+            self.button(screen,'Capturar ROI',(12,600,155,28),('open_roi',None))
+            self.button(screen,'Abrir imagem',(177,600,155,28),('open_image',None))
+            self.text(screen,'ROI abre segmentacao e contagem',14,640)
+
         else:
             self.text(screen,'Original ignora todos os filtros.',14,466)
         if pdi.modo_atual:
@@ -113,7 +113,10 @@ class PainelDesafios:
                     elif kind=='advanced':self.advanced=not self.advanced
                     elif kind=='reset':pdi.restaurar_desafio()
                     elif kind=='reset_noise':pdi.restaurar_ruidos()
-                    elif kind=='method':pdi.desafios[3]['metodo']=value
+                    elif kind=='method':
+                        if value == 'ROI':
+                            return 'open_roi'
+                        pdi.desafios[3]['metodo']=value
                     return kind
             for slider in self.sliders:
                 if slider[0].collidepoint(event.pos):self.dragging=slider
