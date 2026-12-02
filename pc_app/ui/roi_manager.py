@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import filedialog
 import cv2
-from roi_tool import JanelaROI
+from .roi_tool import JanelaROI
 
 
 class RoiManager:

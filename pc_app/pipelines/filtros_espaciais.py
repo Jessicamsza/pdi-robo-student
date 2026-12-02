@@ -1,4 +1,3 @@
-"""Filtros espaciais da branch armando."""
 import cv2
 import numpy as np
 

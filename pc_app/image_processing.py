@@ -2,7 +2,8 @@
 from copy import deepcopy
 import cv2
 import numpy as np
-from pipelines import armando, etiqueta, jessica, michelly
+from pipelines import filtros_espaciais, visao_noturna, FFT, etiqueta
+
 
 NOMES = {
     0: 'Original',
@@ -56,15 +57,15 @@ def ajustar_etiqueta(parametro, delta):
 
 def aplicar_ruidos(frame):
     result = frame.copy()
-    for name, function in [('gaussiana', armando.filtro_gaussiano),
-                           ('mediana', armando.filtro_mediana)]:
+    for name, function in [('gaussiana', filtros_espaciais.filtro_gaussiano),
+                           ('mediana', filtros_espaciais.filtro_mediana)]:
         if ruidos[name]:
             count = max(1, min(10, int(ruidos['vezes_' + name])))
-            kernel = armando.inteiro_impar(ruidos['kernel_' + name], 3, 15)
+            kernel = filtros_espaciais.inteiro_impar(ruidos['kernel_' + name], 3, 15)
             for _ in range(count):
                 result = function(result, kernel)
     if ruidos['frequencias']:
-        result = jessica.filtro_fft_periodico(result, ruidos['raio'], ruidos['exclusao'])
+        result = FFT.filtro_fft_periodico(result, ruidos['raio'], ruidos['exclusao'])
     return result
 
 
@@ -89,8 +90,8 @@ def process_frame(frame_bgr):
 
     if modo_atual == 1:
         config = desafios[1]
-        result = michelly.ajuste_linear(result, config['contraste'], config['brilho'])
-        result = michelly.gamma_lut(result, config['gamma'])
+        result = visao_noturna.ajuste_linear(result, config['contraste'], config['brilho'])
+        result = visao_noturna.gamma_lut(result, config['gamma'])
         if config['zoom'] > 1.0:
             half = 0.5 / config['zoom']
             cx = min(1.0 - half, max(half, config.get('pan_x', 0.5)))
@@ -101,7 +102,7 @@ def process_frame(frame_bgr):
         config = desafios[2]
         if config['metodo'] == 'Gaussiana':
             gray = cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)
-            window = armando.inteiro_impar(config['janela'], 3, 51)
+            window = filtros_espaciais.inteiro_impar(config['janela'], 3, 51)
             result = cv2.adaptiveThreshold(
                 gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, window, config['constante']
             )

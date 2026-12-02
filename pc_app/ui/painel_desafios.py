@@ -1,4 +1,4 @@
-"""Painel lateral de controles: Visao Noturna, Segmentacao, Etiqueta e Ruidos."""
+"""Painel lateral de controles: Ruidos (fixo), Visao Noturna, Segmentacao e Etiqueta."""
 import json
 from datetime import datetime
 from pathlib import Path
@@ -113,10 +113,6 @@ class PainelDesafios:
             self.select_mode(2)
         elif tab == 'etiqueta':
             self.select_mode(3)
-        elif tab == 'ruidos':
-            if pdi.modo_atual == 0:
-                pdi.set_modo(1)
-            self.dragging = None
 
     def _garantir_modo_ativo(self):
         if pdi.modo_atual == 0:
@@ -131,44 +127,33 @@ class PainelDesafios:
 
         self.text(screen, 'CONTROLES', 14, 14, bold=True)
 
-        # 4 abas principais
+        # 3 abas principais de desafio
         tabs = [
             ('noturna', 'Noturna'),
             ('segmentacao', 'Segment.'),
             ('etiqueta', 'Etiqueta'),
-            ('ruidos', 'Ruidos'),
         ]
         for i, (key, label) in enumerate(tabs):
             aba_ativa = pdi.modo_atual != 0 and self.tab == key
-            self.button(screen, label, (14 + i * 80, 42, 77, 32), ('tab', key), aba_ativa, compact=True)
+            self.button(screen, label, (14 + i * 107, 40, 103, 30), ('tab', key), aba_ativa)
 
-        self.button(screen, 'Original', (14, 82, 317, 32), ('mode', 0), pdi.modo_atual == 0)
+        self.button(screen, 'Original', (14, 76, 317, 30), ('mode', 0), pdi.modo_atual == 0)
 
-        # Status apenas dos ruídos
-        pygame.draw.rect(screen, self.CARD, (14, 124, 317, 30), border_radius=5)
-        active_noises = [
-            label
-            for key, label in [('gaussiana', 'Gaussiana'), ('mediana', 'Mediana'), ('frequencias', 'FFT')]
-            if pdi.ruidos[key]
-        ]
-        noise_txt = ' + '.join(active_noises) if active_noises else 'desligados'
-        noise_color = self.ACCENT if active_noises else self.MUTED
-        self.text(screen, f'Ruidos: {noise_txt}', 24, 131, noise_color, small=True)
+        self.divider(screen, 114)
 
-        self.divider(screen, 166)
-        y = 180
+        # Bloco fixo de ruídos (acessível em qualquer aba)
+        self.text(screen, 'FILTROS DE RUIDO', 14, 126, self.MUTED, bold=True, small=True)
+        self.button(screen, 'Limpar', (247, 122, 84, 24), ('reset_noise', None), compact=True)
 
-        if self.tab == 'ruidos':
-            self.text(screen, 'FILTROS DE RUIDO', 14, y, self.MUTED, bold=True, small=True)
-            y += 24
-            for i, (key, label) in enumerate([('gaussiana', 'Gaussiana'), ('mediana', 'Mediana'), ('frequencias', 'FFT')]):
-                self.button(screen, label, (14 + i * 107, y, 103, 32), ('noise', key), pdi.ruidos[key])
-            y += 52
-            self.slider(screen, pdi.ruidos, 'vezes_gaussiana', 'Repeticoes', 1, 10, 1, y)
-            y += 60
-            self.button(screen, 'Remover ruido', (14, y, 317, 34), ('reset_noise', None))
+        for i, (key, label) in enumerate([('gaussiana', 'Gaussiana'), ('mediana', 'Mediana'), ('frequencias', 'FFT')]):
+            self.button(screen, label, (14 + i * 107, 152, 103, 30), ('noise', key), pdi.ruidos[key])
 
-        elif self.tab == 'noturna':
+        self.slider(screen, pdi.ruidos, 'vezes_gaussiana', 'Repeticoes', 1, 10, 1, 190)
+
+        self.divider(screen, 236)
+        y = 248
+
+        if self.tab == 'noturna':
             c = pdi.desafios[1]
             self.text(screen, 'VISAO NOTURNA', 14, y, self.MUTED, bold=True, small=True)
             y += 26
@@ -215,9 +200,9 @@ class PainelDesafios:
 
         # Rodapé de ações
         self.divider(screen, 656)
-        reset_map = {'ruidos': 'noise', 'noturna': 1, 'segmentacao': 2, 'etiqueta': 3}
+        reset_map = {'noturna': 1, 'segmentacao': 2, 'etiqueta': 3}
         self.button(screen, 'Restaurar', (14, 668, 154, 34), ('reset', reset_map[self.tab]))
-        self.button(screen, 'Salvar secao', (177, 668, 154, 34), ('save', None))
+        self.button(screen, 'Salvar', (177, 668, 154, 34), ('save', None))
 
         if self.message:
             self.text(screen, self.message[:46], 14, 714, self.ACCENT, small=True)
@@ -254,9 +239,7 @@ class PainelDesafios:
                     elif kind == 'reset_noise':
                         pdi.restaurar_ruidos()
                     elif kind == 'reset':
-                        if value == 'noise':
-                            pdi.restaurar_ruidos()
-                        elif value == 1:
+                        if value == 1:
                             pdi.set_modo(1)
                             pdi.desafios[1].update(
                                 noturna=True, brilho=0, contraste=1.0, gamma=0.5, zoom=1.0, pan_x=0.5, pan_y=0.5
@@ -273,6 +256,8 @@ class PainelDesafios:
                 if slider[0].collidepoint(event.pos):
                     self.dragging = slider
                     self._garantir_modo_ativo()
+                    if slider[2] in ('janela', 'constante'):
+                        pdi.desafios[2]['metodo'] = 'Gaussiana'
                     return 'adjust'
             # Arrastar o zoom com o mouse na Visão Noturna quando zoom > 1
             if (

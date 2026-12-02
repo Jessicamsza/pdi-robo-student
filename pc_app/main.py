@@ -35,12 +35,12 @@ from config import (
 from gateway_client import GatewayRobotClient
 import image_processing
 from image_processing import process_frame
-from painel_desafios import PainelDesafios
-from roi_manager import RoiManager
+from ui.painel_desafios import PainelDesafios
+from ui.roi_manager import RoiManager
 from media_source import MediaFileSource
 from null_robot_client import NullRobotClient
 from robot_client import RobotClient
-from etiqueta_inspection import EtiquetaInspection
+from ui.etiqueta_inspection import EtiquetaInspection
 
 
 logger = logging.getLogger(__name__)
@@ -249,6 +249,15 @@ def main():
             processed_frame = None
             processing_error = None
 
+            if roi_request is not None:
+                robot.stop()
+                try:
+                    roi_manager.open(input_frame, from_file=roi_request == "open_image")
+                    panel.message = "ROI aberto"
+                except Exception as exc:
+                    panel.message = f"Erro ROI: {exc}"
+                roi_request = None
+
             if input_frame is not None:
                 started_at = time.perf_counter()
                 try:
@@ -263,15 +272,6 @@ def main():
                         last_processing_log = now
                 finally:
                     processing_ms = (time.perf_counter() - started_at) * 1000.0
-
-            if roi_request is not None:
-                robot.stop()
-                try:
-                    roi_manager.open(input_frame, from_file=roi_request == "open_image")
-                    panel.message = "ROI aberto"
-                except Exception as exc:
-                    panel.message = f"Erro ROI: {exc}"
-                roi_request = None
 
             if roi_manager.active:
                 robot.stop()

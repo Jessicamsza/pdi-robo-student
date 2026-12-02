@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 import cv2
-from .armando import inteiro_impar
+from .filtros_espaciais import inteiro_impar
 
 
 def para_cinza(imagem):
