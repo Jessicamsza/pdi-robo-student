@@ -40,6 +40,7 @@ from roi_manager import RoiManager
 from media_source import MediaFileSource
 from null_robot_client import NullRobotClient
 from robot_client import RobotClient
+from etiqueta_inspection import EtiquetaInspection
 
 
 logger = logging.getLogger(__name__)
@@ -55,9 +56,11 @@ PROFILE_KEYS = {
     pygame.K_0: 0, pygame.K_KP0: 0,
     pygame.K_1: 1, pygame.K_KP1: 1,
     pygame.K_2: 2, pygame.K_KP2: 2,
+    pygame.K_3: 3, pygame.K_KP3: 3,
 }
 
-NOISE_TAB_KEYS = (pygame.K_3, pygame.K_KP3)
+NOISE_TAB_KEYS = (pygame.K_4, pygame.K_KP4)
+
 
 def console_title():
     return "Console PDI | " + image_processing.NOMES[image_processing.modo_atual]
@@ -164,6 +167,8 @@ def main():
     panel = PainelDesafios()
     roi_manager = RoiManager()
     roi_request = None
+    roi_was_active = False
+    inspection = EtiquetaInspection()
     save_requested = False
     focused = True
 
@@ -186,12 +191,18 @@ def main():
             clock.tick(FPS)
 
             for event in pygame.event.get():
+                if image_processing.modo_atual == 3 and inspection.handle_event(event):
+                    continue
+
                 action = panel.handle_event(event)
+                if action in ("clear_lupa", "reset"):
+                    inspection.reset()
                 if action in ("open_roi", "open_image"):
                     robot.stop()
                     roi_request = action
                 if action == "save":
                     save_requested = True
+
                 if event.type == pygame.WINDOWFOCUSLOST:
                     focused = False
                     robot.stop()
@@ -208,7 +219,10 @@ def main():
                 elif event.key == pygame.K_SPACE:
                     robot.stop()
                 elif event.key == pygame.K_ESCAPE:
-                    running = False
+                    if roi_manager.active:
+                        roi_manager.close()
+                    else:
+                        running = False
                 elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
                     speed = min(MAX_SPEED, speed + SPEED_STEP)
                     robot.set_speed(speed)
@@ -230,6 +244,7 @@ def main():
             if not running:
                 robot.stop()
                 break
+
             input_frame = source.read_frame()
             processed_frame = None
             processing_error = None
@@ -257,16 +272,28 @@ def main():
                 except Exception as exc:
                     panel.message = f"Erro ROI: {exc}"
                 roi_request = None
+
             if roi_manager.active:
                 robot.stop()
             roi_manager.update()
+
+            if roi_was_active and not roi_manager.active:
+                panel.message = ""
+            roi_was_active = roi_manager.active
 
             keys = pygame.key.get_pressed()
             show_original = keys[pygame.K_TAB] or image_processing.modo_atual == 0
             command = get_manual_command(keys) if control_enabled else "stop"
 
             # quando existe robô, ausência de referência visual sempre força parada.
-            if keys[pygame.K_SPACE] or processed_frame is None or not focused or panel.interacting or roi_manager.active:
+            if (
+                keys[pygame.K_SPACE]
+                or processed_frame is None
+                or not focused
+                or panel.interacting
+                or roi_manager.active
+                or inspection.drag_start is not None
+            ):
                 command = "stop"
 
             send_robot_command(robot, command)
@@ -298,13 +325,16 @@ def main():
             pygame.draw.rect(screen, (8, 11, 16), (cam_x, cam_y, cam_w, cam_h))
 
             if display_frame is not None:
-                height, width = display_frame.shape[:2]
-                scale = min(cam_w / width, cam_h / height)
-                size = (max(1, int(width * scale)), max(1, int(height * scale)))
-                surface = CameraViewer.frame_to_surface(display_frame, target_size=size)
-                position = (cam_x + (cam_w - size[0]) // 2, cam_y + (cam_h - size[1]) // 2)
-                screen.blit(surface, position)
-                panel.original_rect = pygame.Rect(position, size)
+                if image_processing.modo_atual == 3:
+                    inspection.draw(screen, display_frame, tiny_font, pygame.Rect(cam_x, cam_y, cam_w, cam_h))
+                else:
+                    height, width = display_frame.shape[:2]
+                    scale = min(cam_w / width, cam_h / height)
+                    size = (max(1, int(width * scale)), max(1, int(height * scale)))
+                    surface = CameraViewer.frame_to_surface(display_frame, target_size=size)
+                    position = (cam_x + (cam_w - size[0]) // 2, cam_y + (cam_h - size[1]) // 2)
+                    screen.blit(surface, position)
+                    panel.original_rect = pygame.Rect(position, size)
             else:
                 draw_text(screen, "Sem imagem", cam_x + 20, cam_y + cam_h // 2, small_font, (255, 180, 100))
 
@@ -321,7 +351,7 @@ def main():
             draw_text(screen, line1, cam_x, footer_y, tiny_font)
             draw_text(
                 screen,
-                "0: Original | 1: Visao Noturna | 2: Segmentacao | 3: Ruidos | TAB: Original | F9: Salvar | ESC: Sair",
+                "0: Original | 1: Noturna | 2: Segmentacao | 3: Etiqueta | 4: Ruidos | TAB: Original | F9: Salvar | ESC: Sair",
                 cam_x,
                 footer_y + 24,
                 tiny_font,

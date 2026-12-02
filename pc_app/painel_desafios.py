@@ -1,10 +1,11 @@
-"""Painel lateral de controles: Visao Noturna, Segmentacao (com ROI) e Ruidos."""
+"""Painel lateral de controles: Visao Noturna, Segmentacao, Etiqueta e Ruidos."""
 import json
 from datetime import datetime
 from pathlib import Path
 import cv2
 import pygame
 import image_processing as pdi
+from pipelines import etiqueta
 
 
 class PainelDesafios:
@@ -22,10 +23,13 @@ class PainelDesafios:
     def __init__(self):
         self.font = pygame.font.SysFont('arial', 14)
         self.small_font = pygame.font.SysFont('arial', 13)
+        self.tab_font = pygame.font.SysFont('arial', 12, bold=True)
         self.title_font = pygame.font.SysFont('arial', 14, bold=True)
         self.actions = []
         self.sliders = []
         self.dragging = None
+        self.panning_zoom = False
+        self.pan_last_pos = None
         self.roi_start = None
         self.original_rect = pygame.Rect(365, 46, 895, 640)
         self.message = ''
@@ -38,7 +42,7 @@ class PainelDesafios:
     def divider(self, screen, y):
         pygame.draw.line(screen, self.BORDER, (14, y), (331, y), 1)
 
-    def button(self, screen, label, rect, action, selected=False):
+    def button(self, screen, label, rect, action, selected=False, compact=False):
         rect = pygame.Rect(rect)
         hovered = rect.collidepoint(pygame.mouse.get_pos())
         if selected:
@@ -52,23 +56,26 @@ class PainelDesafios:
         if selected:
             pygame.draw.rect(screen, self.BTN_ACTIVE_BORDER, rect, width=1, border_radius=5)
 
-        surf = self.font.render(label, True, self.TEXT)
+        font = self.tab_font if compact else self.font
+        surf = font.render(label, True, self.TEXT)
         tx = rect.centerx - surf.get_width() // 2
         ty = rect.centery - surf.get_height() // 2
         screen.blit(surf, (tx, ty))
         self.actions.append((rect, action))
 
     def slider(self, screen, config, key, label, low, high, step, y):
-        value = config[key]
+        raw_value = config[key]
+        display_value = raw_value[0] if isinstance(raw_value, tuple) else raw_value
         self.text(screen, label, 16, y, self.TEXT)
 
-        val_surf = self.small_font.render(f'{value:g}', True, self.ACCENT)
+        val_txt = f'{display_value}x{display_value}' if isinstance(raw_value, tuple) else f'{display_value:g}'
+        val_surf = self.small_font.render(val_txt, True, self.ACCENT)
         screen.blit(val_surf, (329 - val_surf.get_width(), y + 1))
 
         rect = pygame.Rect(16, y + 24, 313, 6)
         pygame.draw.rect(screen, (68, 80, 98), rect, border_radius=3)
 
-        ratio = (value - low) / (high - low)
+        ratio = (display_value - low) / (high - low)
         fill_w = max(0, int(ratio * rect.width))
         if fill_w > 0:
             pygame.draw.rect(screen, self.BTN_ACTIVE, (rect.x, rect.y, fill_w, rect.height), border_radius=3)
@@ -93,7 +100,10 @@ class PainelDesafios:
         elif mode == 2:
             self.tab = 'segmentacao'
             self._ativar_segmentacao()
+        elif mode == 3:
+            self.tab = 'etiqueta'
         self.dragging = None
+        self.panning_zoom = False
 
     def select_tab(self, tab):
         self.tab = tab
@@ -101,6 +111,8 @@ class PainelDesafios:
             self.select_mode(1)
         elif tab == 'segmentacao':
             self.select_mode(2)
+        elif tab == 'etiqueta':
+            self.select_mode(3)
         elif tab == 'ruidos':
             if pdi.modo_atual == 0:
                 pdi.set_modo(1)
@@ -108,7 +120,8 @@ class PainelDesafios:
 
     def _garantir_modo_ativo(self):
         if pdi.modo_atual == 0:
-            self.select_mode(2 if self.tab == 'segmentacao' else 1)
+            mapa = {'noturna': 1, 'segmentacao': 2, 'etiqueta': 3}
+            self.select_mode(mapa.get(self.tab, 1))
 
     def draw(self, screen):
         self.actions = []
@@ -116,20 +129,19 @@ class PainelDesafios:
         pygame.draw.rect(screen, self.BG, (0, 0, 345, screen.get_height()))
         pygame.draw.line(screen, self.BORDER, (344, 0), (344, screen.get_height()), 1)
 
-        # Cabeçalho
         self.text(screen, 'CONTROLES', 14, 14, bold=True)
 
-        # Abas principais
+        # 4 abas principais
         tabs = [
-            ('noturna', 'Visao Noturna'),
-            ('segmentacao', 'Segmentacao'),
+            ('noturna', 'Noturna'),
+            ('segmentacao', 'Segment.'),
+            ('etiqueta', 'Etiqueta'),
             ('ruidos', 'Ruidos'),
         ]
         for i, (key, label) in enumerate(tabs):
             aba_ativa = pdi.modo_atual != 0 and self.tab == key
-            self.button(screen, label, (14 + i * 107, 42, 103, 32), ('tab', key), aba_ativa)
+            self.button(screen, label, (14 + i * 80, 42, 77, 32), ('tab', key), aba_ativa, compact=True)
 
-        # Botão Original (desativa os filtros)
         self.button(screen, 'Original', (14, 82, 317, 32), ('mode', 0), pdi.modo_atual == 0)
 
         # Status apenas dos ruídos
@@ -146,7 +158,6 @@ class PainelDesafios:
         self.divider(screen, 166)
         y = 180
 
-        # Conteúdo por seção
         if self.tab == 'ruidos':
             self.text(screen, 'FILTROS DE RUIDO', 14, y, self.MUTED, bold=True, small=True)
             y += 24
@@ -171,9 +182,9 @@ class PainelDesafios:
                 self.slider(screen, c, key, label, low, high, step, y)
                 y += 60
 
-        else:
+        elif self.tab == 'segmentacao':
             c = pdi.desafios[2]
-            self.text(screen, 'LIMIARIZAÇÃO ADAPTATIVA GAUSSIANA)', 14, y, self.MUTED, bold=True, small=True)
+            self.text(screen, 'SEGMENTACAO (ADAPTATIVA GAUSSIANA)', 14, y, self.MUTED, bold=True, small=True)
             y += 26
             self.slider(screen, c, 'janela', 'Janela adaptativa', 3, 51, 2, y)
             y += 60
@@ -187,10 +198,25 @@ class PainelDesafios:
             self.button(screen, 'Capturar ROI', (14, y, 154, 32), ('open_roi', None))
             self.button(screen, 'Abrir imagem', (177, y, 154, 32), ('open_image', None))
 
+        else:
+            p = etiqueta.PARAMETROS_ETIQUETA
+            self.text(screen, 'ETIQUETA (CLAHE + NITIDEZ)', 14, y, self.MUTED, bold=True, small=True)
+            y += 26
+            rows = [
+                ('clip_limit', 'Clip Limit', 0.1, 8.0, 0.1),
+                ('grade', 'Grade CLAHE', 1, 16, 1),
+                ('nitidez', 'Nitidez', 0.0, 3.0, 0.1),
+                ('sigma', 'Sigma', 0.1, 5.0, 0.1),
+            ]
+            for key, label, low, high, step in rows:
+                self.slider(screen, p, key, label, low, high, step, y)
+                y += 60
+            self.button(screen, 'Limpar lupa', (14, y + 4, 317, 32), ('clear_lupa', None))
+
         # Rodapé de ações
         self.divider(screen, 656)
-        reset_target = 'noise' if self.tab == 'ruidos' else (1 if self.tab == 'noturna' else 2)
-        self.button(screen, 'Restaurar', (14, 668, 154, 34), ('reset', reset_target))
+        reset_map = {'ruidos': 'noise', 'noturna': 1, 'segmentacao': 2, 'etiqueta': 3}
+        self.button(screen, 'Restaurar', (14, 668, 154, 34), ('reset', reset_map[self.tab]))
         self.button(screen, 'Salvar secao', (177, 668, 154, 34), ('save', None))
 
         if self.message:
@@ -205,14 +231,16 @@ class PainelDesafios:
 
     @property
     def interacting(self):
-        return self.dragging is not None or self.roi_start is not None
+        return self.dragging is not None or self.roi_start is not None or self.panning_zoom
 
     def handle_event(self, event):
         if event.type == pygame.WINDOWFOCUSLOST:
             self.dragging = None
             self.roi_start = None
+            self.panning_zoom = False
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             self.dragging = None
+            self.panning_zoom = False
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for rect, (kind, value) in self.actions:
                 if rect.collidepoint(event.pos):
@@ -230,21 +258,51 @@ class PainelDesafios:
                             pdi.restaurar_ruidos()
                         elif value == 1:
                             pdi.set_modo(1)
-                            pdi.desafios[1].update(noturna=True, brilho=0, contraste=1.0, gamma=0.5, zoom=1.0)
+                            pdi.desafios[1].update(
+                                noturna=True, brilho=0, contraste=1.0, gamma=0.5, zoom=1.0, pan_x=0.5, pan_y=0.5
+                            )
                         elif value == 2:
                             pdi.set_modo(2)
                             pdi.desafios[2].update(metodo='Gaussiana', janela=15, constante=4)
+                        elif value == 3:
+                            pdi.set_modo(3)
+                            etiqueta.restaurar()
                     self.dragging = None
                     return kind
             for slider in self.sliders:
                 if slider[0].collidepoint(event.pos):
                     self.dragging = slider
                     self._garantir_modo_ativo()
+                    return 'adjust'
+            # Arrastar o zoom com o mouse na Visão Noturna quando zoom > 1
+            if (
+                pdi.modo_atual == 1
+                and pdi.desafios[1]['zoom'] > 1.0
+                and self.original_rect.collidepoint(event.pos)
+            ):
+                self.panning_zoom = True
+                self.pan_last_pos = event.pos
+                return 'pan'
+
+        if self.panning_zoom and event.type == pygame.MOUSEMOTION:
+            c = pdi.desafios[1]
+            dx = (event.pos[0] - self.pan_last_pos[0]) / max(1, self.original_rect.width)
+            dy = (event.pos[1] - self.pan_last_pos[1]) / max(1, self.original_rect.height)
+            self.pan_last_pos = event.pos
+            half = 0.5 / c['zoom']
+            c['pan_x'] = min(1.0 - half, max(half, c.get('pan_x', 0.5) - dx / c['zoom']))
+            c['pan_y'] = min(1.0 - half, max(half, c.get('pan_y', 0.5) - dy / c['zoom']))
+            return 'pan'
+
         if self.dragging is not None and event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
             _, config, key, low, high, step = self.dragging
             proportion = max(0, min(1, (event.pos[0] - 16) / 313))
             val = round(max(low, min(high, low + round(proportion * (high - low) / step) * step)), 3)
-            config[key] = val
+            if key == 'grade':
+                lado = int(val)
+                config['grade'] = (lado, lado)
+            else:
+                config[key] = val
             if config is pdi.ruidos and key == 'vezes_gaussiana':
                 pdi.ruidos['vezes_mediana'] = int(val)
             return 'adjust'
@@ -266,6 +324,7 @@ class PainelDesafios:
                 'ativo': pdi.modo_atual,
                 'ruidos': pdi.ruidos,
                 'desafios': pdi.desafios,
+                'etiqueta': etiqueta.PARAMETROS_ETIQUETA,
             }
             (path / 'parametros.json').write_text(json.dumps(record, indent=2, ensure_ascii=False))
             self.message = 'Salvo em registros/'
